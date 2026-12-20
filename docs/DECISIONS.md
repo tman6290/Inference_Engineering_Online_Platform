@@ -298,7 +298,7 @@ critique's "what is right" list. The owner can download the same case study as a
 - "Projects shipped" now means a project with a portfolio-ready version, public or not. Home, the
   pod standings and the Progress portfolio card all count the same way.
 
-## Every project brief is readable from the start (20 December 2026)
+## 2026-12-20: Every project brief is readable from the start
 
 **Decision.** All seven projects show their brief, rubric, checks and required files from day
 one. Only submitting waits for the chapter's last checkpoint; the API refuses an early
