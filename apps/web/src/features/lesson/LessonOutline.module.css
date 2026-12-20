@@ -131,4 +131,10 @@
   color: var(--text-mute);
   font-size: 14px;
   line-height: 1.4;
+  text-decoration: none;
+}
+
+.project:hover {
+  color: var(--text);
+  border-color: var(--text-mute);
 }

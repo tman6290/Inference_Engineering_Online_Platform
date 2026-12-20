@@ -9,7 +9,7 @@ import { DuelSummary } from '../features/pod/DuelSummary';
 import { useHome } from '../features/progress/api';
 import { ago, duration, longDate, percent, plural } from '../features/progress/format';
 import { PageHeader } from '../shell/PageHeader';
-import { Button, ButtonLink, Card, Eyebrow, LockIcon, ProgressBar, StatTile } from '../ui';
+import { Button, ButtonLink, Card, Eyebrow, ProgressBar, StatTile } from '../ui';
 import { greeting } from './pages';
 import styles from './HomePage.module.css';
 
@@ -110,7 +110,7 @@ function Tiles({ tiles, today }: { tiles: HomeResponse['tiles']; today: string }
         label="Projects shipped"
         value={String(tiles.projectsShipped)}
         unit={`/${tiles.projectsTotal}`}
-        caption="Each chapter's last checkpoint opens its project"
+        caption="Each chapter's last checkpoint opens its project for submission"
         footer={<Link to="/projects">Projects</Link>}
       />
       <StatTile
@@ -246,19 +246,18 @@ function NextProject({ project }: { project: HomeResponse['nextProject'] }) {
     <Card as="section" padding="lg" className={styles.side} aria-labelledby="next-project">
       <Eyebrow>
         Next project ·{' '}
-        {project.unlocked ? 'open' : `unlocks after the ${project.unlockAfter} checkpoint`}
+        {project.unlocked ? 'open' : `submit after the ${project.unlockAfter} checkpoint`}
       </Eyebrow>
       <h2 id="next-project" className={styles.cardTitle}>
-        {!project.unlocked ? <LockIcon size={18} className={styles.lock} /> : null}
         Chapter {project.chapterNumber} · {project.chapterTitle}
       </h2>
       <p className={styles.muted}>
         {project.unlocked
           ? 'Its brief, rubric and checks are on the Projects page.'
-          : `Pass the ${project.unlockAfter} checkpoint to open the brief.`}
+          : `Its brief, rubric and checks are readable now. Submitting opens after the ${project.unlockAfter} checkpoint.`}
       </p>
-      <ButtonLink to="/projects" variant={project.unlocked ? 'primary' : 'secondary'} block>
-        {project.unlocked ? 'Read the brief' : 'See projects'}
+      <ButtonLink to="/projects" variant="primary" block>
+        Read the brief
       </ButtonLink>
     </Card>
   );

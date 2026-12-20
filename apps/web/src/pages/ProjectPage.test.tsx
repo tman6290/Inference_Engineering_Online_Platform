@@ -38,8 +38,8 @@ describe('projects index', () => {
     expect(third.getByText('Friend: v1, not graded yet')).toBeTruthy();
 
     const locked = cardFor('Speculation benchmark');
-    expect(locked.getByText('Locked')).toBeTruthy();
-    expect(locked.getByText('after the 5.5 checkpoint')).toBeTruthy();
+    expect(locked.getByText('Submit after 5.5')).toBeTruthy();
+    expect(locked.getByText('open after the 5.5 checkpoint')).toBeTruthy();
     expect(locked.getByText('—')).toBeTruthy();
 
     expect(await axeViolations()).toEqual([]);
@@ -148,10 +148,12 @@ describe('project page', () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it('keeps a locked project closed and says how to open it', async () => {
+  it('shows a locked project in full but holds back submitting', async () => {
     renderRoute('/projects/05-speculation-benchmark');
     await screen.findByRole('heading', { name: 'Speculation benchmark', level: 1 });
-    expect(screen.getByText('Locked')).toBeTruthy();
+    expect(screen.getByText('Submissions open after 5.5')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Brief', level: 2 })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Rubric', level: 2 })).toBeTruthy();
     expect(screen.queryByLabelText('GitHub repository')).toBeNull();
     expect(screen.getByRole('link', { name: '5.5 checkpoint' }).getAttribute('href')).toBe(
       '/checkpoint/5.5',

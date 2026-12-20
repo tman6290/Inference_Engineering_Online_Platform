@@ -6,7 +6,7 @@ import {
   CircleDotIcon,
   CircleIcon,
   Eyebrow,
-  LockIcon,
+  ProjectIcon,
   ProgressBar,
 } from '../../ui';
 import styles from './LessonOutline.module.css';
@@ -92,10 +92,12 @@ export function LessonOutline({ lesson }: LessonOutlineProps) {
       </ol>
 
       {chapter && chapter.number > 0 ? (
-        <p className={styles.project}>
-          <LockIcon size={18} />
-          <span>Chapter {chapter.number} project · unlocks after the checkpoints</span>
-        </p>
+        <Link to="/projects" className={styles.project}>
+          <ProjectIcon size={18} />
+          <span>
+            Chapter {chapter.number} project · read the brief now, submit after the checkpoints
+          </span>
+        </Link>
       ) : null}
     </nav>
   );

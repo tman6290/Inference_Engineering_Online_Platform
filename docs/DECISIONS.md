@@ -297,3 +297,13 @@ critique's "what is right" list. The owner can download the same case study as a
   make every render depend on the network, so it falls back to system fonts.
 - "Projects shipped" now means a project with a portfolio-ready version, public or not. Home, the
   pod standings and the Progress portfolio card all count the same way.
+
+## Every project brief is readable from the start (20 December 2026)
+
+**Decision.** All seven projects show their brief, rubric, checks and required files from day
+one. Only submitting waits for the chapter's last checkpoint; the API refuses an early
+submission with 403 and says which checkpoint to pass.
+
+**Why.** Hiding what a project asks for until the chapter is done left us guessing what to build.
+Seeing it early lets us read the chapter with the project in mind and start on it whenever we
+like. Grading still waits until the checkpoint proves the chapter was understood.

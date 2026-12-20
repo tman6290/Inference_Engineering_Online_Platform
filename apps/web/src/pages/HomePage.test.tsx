@@ -34,7 +34,7 @@ describe('home page', () => {
     expect(table.getByRole('rowheader', { name: /Tofa\s*you/ })).toBeTruthy();
     expect(table.getByText('9d')).toBeTruthy();
 
-    expect(screen.getByText(/unlocks after the 5\.5 checkpoint/)).toBeTruthy();
+    expect(screen.getByText(/submit after the 5\.5 checkpoint/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Review Arithmetic Intensity' })).toBeTruthy();
     expect(screen.getByText(/last checkpoint 50%/)).toBeTruthy();
 

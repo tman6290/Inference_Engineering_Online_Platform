@@ -162,7 +162,7 @@ function Project({ project }: { project: ProjectDetail }) {
             {latest ? `v${latest.version} · ${latest.status}` : 'Not submitted'}
           </Chip>
         ) : (
-          <Chip status="queued">Locked</Chip>
+          <Chip status="queued">Submissions open after {project.unlockAfter}</Chip>
         )}
         <PortfolioActions project={project} />
       </div>
@@ -273,11 +273,12 @@ function Project({ project }: { project: ProjectDetail }) {
           ) : (
             <p>
               <LockIcon size={16} className={styles.lock} />
-              Pass the{' '}
+              Read the brief and rubric now and start building whenever you like. Submitting opens
+              when you pass the{' '}
               <Link to={`/checkpoint/${project.unlockAfter}`}>
                 {project.unlockAfter} checkpoint
-              </Link>{' '}
-              to open this project.
+              </Link>
+              .
             </p>
           )}
           {project.submissions.length ? (

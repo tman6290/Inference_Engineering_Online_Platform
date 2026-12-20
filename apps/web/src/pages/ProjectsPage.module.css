@@ -41,12 +41,6 @@
   line-height: 1.25;
 }
 
-.lock {
-  flex: none;
-  margin-top: 4px;
-  color: var(--text-mute);
-}
-
 .link {
   color: var(--text);
   text-decoration: none;

@@ -3,13 +3,13 @@ import { Link } from 'react-router';
 import { ApiRequestError } from '../api/client';
 import { useProjects } from '../features/projects/api';
 import { PageHeader } from '../shell/PageHeader';
-import { Card, Chip, Eyebrow, LockIcon } from '../ui';
+import { Card, Chip, Eyebrow } from '../ui';
 import styles from './ProjectsPage.module.css';
 
 const two = (n: number) => String(n).padStart(2, '0');
 
 function StatusChip({ project }: { project: ProjectCard }) {
-  if (!project.unlocked) return <Chip status="queued">Locked</Chip>;
+  if (!project.unlocked) return <Chip status="queued">Submit after {project.unlockAfter}</Chip>;
   const mine: SubmissionSummary | null = project.mine;
   if (!mine) return <Chip status="upNext">Not submitted</Chip>;
   if (mine.status === 'graded') {
@@ -27,13 +27,7 @@ function ProjectTile({ project }: { project: ProjectCard }) {
   const titleId = `project-${project.slug}`;
   const score = project.mine?.total ?? null;
   return (
-    <Card
-      as="li"
-      padding="lg"
-      variant={project.unlocked ? 'paper' : 'dashed'}
-      className={styles.card}
-      aria-labelledby={titleId}
-    >
+    <Card as="li" padding="lg" variant="paper" className={styles.card} aria-labelledby={titleId}>
       <div className={styles.top}>
         <Eyebrow>
           Project {two(project.number)} · Chapter {project.chapter.number}
@@ -41,7 +35,6 @@ function ProjectTile({ project }: { project: ProjectCard }) {
         <StatusChip project={project} />
       </div>
       <h2 id={titleId} className={styles.title}>
-        {!project.unlocked ? <LockIcon size={18} className={styles.lock} /> : null}
         <Link to={`/projects/${project.slug}`} className={styles.link}>
           {project.title}
         </Link>
@@ -66,13 +59,13 @@ function ProjectTile({ project }: { project: ProjectCard }) {
           </dd>
         </div>
         <div>
-          <dt>{project.unlocked ? 'Latest' : 'Opens'}</dt>
+          <dt>{project.unlocked ? 'Latest' : 'Submissions'}</dt>
           <dd>
             {project.unlocked
               ? project.mine
                 ? `v${project.mine.version}`
                 : 'No version yet'
-              : `after the ${project.unlockAfter} checkpoint`}
+              : `open after the ${project.unlockAfter} checkpoint`}
           </dd>
         </div>
       </dl>
@@ -97,7 +90,7 @@ export function ProjectsPage() {
       <PageHeader
         eyebrow="Projects"
         title="Projects"
-        description="Seven solo deliverables, one per chapter. Each opens when you pass its chapter's last checkpoint, and is graded by checks and a critique."
+        description="Seven solo deliverables, one per chapter. Read any brief and rubric now; submitting opens when you pass the chapter's last checkpoint. Each version is graded by checks and a critique."
       />
       {query.isPending ? (
         <p role="status">Loading projects…</p>

@@ -54,13 +54,13 @@ function segmentOf(entry: AttemptQuestion, current: boolean): SegmentState {
 function ProjectCard({ project }: { project: AttemptResponse['project'] }) {
   return (
     <Card variant={project?.unlocked ? 'tinted' : 'dashed'} className={styles.railCard}>
-      <Eyebrow>Unlocks on pass</Eyebrow>
+      <Eyebrow>Opens on pass</Eyebrow>
       {project ? (
         <p className={styles.railText}>
           {!project.unlocked ? <LockIcon size={16} className={styles.inlineIcon} /> : null}
           {project.unlocked
-            ? `The Chapter ${project.chapterNumber} project is open.`
-            : `The Chapter ${project.chapterNumber} project: ${project.chapterTitle}. This is the chapter's last checkpoint.`}
+            ? `The Chapter ${project.chapterNumber} project is open for submission.`
+            : `Submissions for the Chapter ${project.chapterNumber} project: ${project.chapterTitle}. This is the chapter's last checkpoint.`}
         </p>
       ) : (
         <p className={styles.railText}>

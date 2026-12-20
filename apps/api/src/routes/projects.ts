@@ -177,7 +177,7 @@ export function projectRouter({
         res,
         403,
         'locked',
-        `Pass the ${loaded.spec.unlockAfterSection} checkpoint to open this project.`,
+        `Pass the ${loaded.spec.unlockAfterSection} checkpoint to submit to this project.`,
       );
     }
     if ((await critiquesLeft(userId)) === 0) {
