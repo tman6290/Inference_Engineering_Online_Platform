@@ -1,5 +1,6 @@
 // Models arrive with the features that need them. Authored content (digests, questions,
-// exercises) stays in files under content/ and is referenced by id, never stored here.
+// exercises) stays in files under content/ for the built-in book, while generated content for
+// imported books lives in SectionDigest / SectionBank / SectionExercise.
 
 generator client {
   provider = "prisma-client"
@@ -59,13 +60,46 @@ model InviteCode {
 }
 
 // ---------------------------------------------------------------------------
-// The book, filled by `pnpm content:ingest` from the published Markdown.
-// Book text lives here and in content/book/ (gitignored), never in git.
+// Books library & content. The built-in book uses id "inference-engineering".
+// Book text lives here (and in content/book/ for the built-in book), never in git.
 // ---------------------------------------------------------------------------
+
+model Book {
+  id            String            @id @default(uuid())
+  slug          String            @unique
+  title         String
+  author        String            @default("")
+  subtitle      String            @default("")
+  description   String            @default("")
+  /// "builtin" | "pdf" | "markdown"
+  sourceKind    String            @default("builtin")
+  /// "emerald" | "amber" | "cobalt" | "crimson" | "violet" | "teal"
+  accent        String            @default("emerald")
+  coverImage    Bytes?
+  coverMime     String?
+  isDefault     Boolean           @default(false)
+  lastOpenedAt  DateTime          @default(now())
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+  pages         BookPage[]
+  chapters      Chapter[]
+  sections      Section[]
+  subsections   Subsection[]
+  figures       Figure[]
+  glossaryTerms GlossaryTerm[]
+  digests       SectionDigest[]
+  banks         SectionBank[]
+  exercises     SectionExercise[]
+  jobs          GenerationJob[]
+  projects      Project[]
+}
 
 /// Preface, appendices and acknowledgements: pages outside the numbered chapters.
 model BookPage {
-  slug       String @id
+  id         String @id @default(uuid())
+  bookId     String @default("inference-engineering")
+  book       Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  slug       String
   title      String
   summary    String
   url        String
@@ -73,11 +107,16 @@ model BookPage {
   /// "front" (Preface) or "back" (appendices, acknowledgements).
   placement  String
   orderIndex Int
+
+  @@unique([bookId, slug])
 }
 
 model Chapter {
-  number   Int       @id
-  slug     String    @unique
+  id       String    @id @default(uuid())
+  bookId   String    @default("inference-engineering")
+  book     Book      @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number   Int
+  slug     String
   title    String
   summary  String
   url      String
@@ -85,12 +124,19 @@ model Chapter {
   intro    String
   sections Section[]
   figures  Figure[]
+
+  @@unique([bookId, number])
+  @@unique([bookId, slug])
 }
 
 model Section {
-  number         String       @id
+  id             String       @id @default(uuid())
+  bookId         String       @default("inference-engineering")
+  book           Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number         String
   chapterNumber  Int
-  chapter        Chapter      @relation(fields: [chapterNumber], references: [number], onDelete: Cascade)
+  chapterId      String
+  chapter        Chapter      @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   slug           String
   title          String
   summary        String
@@ -99,56 +145,145 @@ model Section {
   intro          String
   wordCount      Int
   readingMinutes Int
-  orderIndex     Int          @unique
+  orderIndex     Int
   /// Bold phrases in the text, a hint for glossary links.
   boldTerms      String[]
   subsections    Subsection[]
   figures        Figure[]
+
+  @@unique([bookId, number])
+  @@unique([bookId, orderIndex])
+  @@index([chapterId])
 }
 
 model Subsection {
-  number        String   @id
+  id            String   @id @default(uuid())
+  bookId        String   @default("inference-engineering")
+  book          Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number        String
   sectionNumber String
-  section       Section  @relation(fields: [sectionNumber], references: [number], onDelete: Cascade)
+  sectionId     String
+  section       Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   title         String
   markdown      String
   orderIndex    Int
   figures       Figure[]
 
-  @@index([sectionNumber])
+  @@unique([bookId, number])
+  @@index([sectionId])
 }
 
 model Figure {
-  number           String      @id
+  id               String       @id @default(uuid())
+  bookId           String       @default("inference-engineering")
+  book             Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number           String
   caption          String
   sourceUrl        String
   /// File name inside content/figures, e.g. "5.3.png".
   fileName         String
   /// Set for chapter figures; null for the Preface's P.n figures, which use pageSlug.
   chapterNumber    Int?
-  chapter          Chapter?    @relation(fields: [chapterNumber], references: [number], onDelete: Cascade)
+  chapterId        String?
+  chapter          Chapter?     @relation(fields: [chapterId], references: [id], onDelete: Cascade)
   pageSlug         String?
   sectionNumber    String?
-  section          Section?    @relation(fields: [sectionNumber], references: [number], onDelete: SetNull)
+  sectionId        String?
+  section          Section?     @relation(fields: [sectionId], references: [id], onDelete: SetNull)
   subsectionNumber String?
-  subsection       Subsection? @relation(fields: [subsectionNumber], references: [number], onDelete: SetNull)
+  subsectionId     String?
+  subsection       Subsection?  @relation(fields: [subsectionId], references: [id], onDelete: SetNull)
   image            FigureImage?
+
+  @@unique([bookId, number])
 }
 
 /// A figure's image bytes, written by the ingest, so a hosted API without content/figures can
 /// serve it. Like the book text, it lives only in the database and never in git.
 model FigureImage {
-  figureNumber String @id
-  figure       Figure @relation(fields: [figureNumber], references: [number], onDelete: Cascade)
-  data         Bytes
+  figureId String @id
+  figure   Figure @relation(fields: [figureId], references: [id], onDelete: Cascade)
+  data     Bytes
 }
 
 model GlossaryTerm {
-  slug          String  @id
+  id            String  @id @default(uuid())
+  bookId        String  @default("inference-engineering")
+  book          Book    @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  slug          String
   term          String
   definition    String
   /// First section whose text uses the term.
   sectionNumber String?
+
+  @@unique([bookId, slug])
+}
+
+// ---------------------------------------------------------------------------
+// Dynamic / AI-generated course content per book.
+// ---------------------------------------------------------------------------
+
+model SectionDigest {
+  id        String   @id @default(uuid())
+  bookId    String
+  book      Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  lessonId  String
+  json      Json
+  model     String?
+  costUsd   Float?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([bookId, lessonId])
+}
+
+model SectionBank {
+  id            String   @id @default(uuid())
+  bookId        String
+  book          Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  sectionNumber String
+  json          Json
+  model         String?
+  costUsd       Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([bookId, sectionNumber])
+}
+
+model SectionExercise {
+  id            String   @id @default(uuid())
+  bookId        String
+  book          Book     @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  exerciseId    String
+  sectionNumber String
+  json          Json
+  model         String?
+  costUsd       Float?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([bookId, exerciseId])
+  @@index([bookId, sectionNumber])
+}
+
+model GenerationJob {
+  id             String    @id @default(uuid())
+  bookId         String
+  book           Book      @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  scope          String
+  targetId       String
+  status         String    @default("queued")
+  completedCount Int       @default(0)
+  totalCount     Int       @default(1)
+  message        String?
+  error          String?
+  costUsd        Float?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  finishedAt     DateTime?
+
+  @@index([bookId, createdAt])
 }
 
 // ---------------------------------------------------------------------------
@@ -161,48 +296,52 @@ enum Confidence {
   solid
 }
 
-/// One row per learner per lesson: how far they've scrolled and when it counted as read.
+/// One row per learner per book per lesson: how far they've scrolled and when it counted as read.
 model LessonProgress {
   userId       String
+  bookId       String    @default("inference-engineering")
   lessonId     String
   maxScrollPct Int       @default(0)
   readAt       DateTime?
   updatedAt    DateTime  @updatedAt
 
-  @@id([userId, lessonId])
+  @@id([userId, bookId, lessonId])
 }
 
 /// A stretch of reading, written at most every 30 seconds while the page is open.
 model ReadingEvent {
   id           String   @id @default(uuid())
   userId       String
+  bookId       String   @default("inference-engineering")
   lessonId     String
   startedAt    DateTime
   endedAt      DateTime
   maxScrollPct Int
 
-  @@index([userId, lessonId])
+  @@index([userId, bookId, lessonId])
 }
 
 /// Every rating is kept; the latest one is the learner's current confidence.
 model ConfidenceRating {
   id        String     @id @default(uuid())
   userId    String
+  bookId    String     @default("inference-engineering")
   lessonId  String
   level     Confidence
   createdAt DateTime   @default(now())
 
-  @@index([userId, lessonId, createdAt])
+  @@index([userId, bookId, lessonId, createdAt])
 }
 
 /// A learner's notes on a lesson. Visible to their pod partner.
 model Note {
   userId    String
+  bookId    String   @default("inference-engineering")
   lessonId  String
   body      String
   updatedAt DateTime @updatedAt
 
-  @@id([userId, lessonId])
+  @@id([userId, bookId, lessonId])
 }
 
 /// A graded answer. `context` is "check" (a lesson's check-yourself), "checkpoint" or "exercise".
@@ -210,6 +349,7 @@ model Note {
 model Answer {
   id         String   @id @default(uuid())
   userId     String
+  bookId     String   @default("inference-engineering")
   lessonId   String
   questionId String
   context    String
@@ -224,7 +364,7 @@ model Answer {
   createdAt  DateTime @default(now())
 
   @@index([userId, questionId])
-  @@index([userId, lessonId])
+  @@index([userId, bookId, lessonId])
   @@index([attemptId])
 }
 
@@ -232,6 +372,7 @@ model Answer {
 model Attempt {
   id               String    @id @default(uuid())
   userId           String
+  bookId           String    @default("inference-engineering")
   sectionNumber    String
   /// Seeds the question draw, so the same seed and exclusions give the same questions.
   seed             String
@@ -247,7 +388,7 @@ model Attempt {
   hints            Int?
   passed           Boolean?
 
-  @@index([userId, sectionNumber])
+  @@index([userId, bookId, sectionNumber])
 }
 
 /// A hint asked for during an attempt. Logged, never hidden.
@@ -262,14 +403,15 @@ model AttemptHint {
 /// A learner opened an exercise's solution before getting it right.
 model ExerciseReveal {
   userId     String
+  bookId     String   @default("inference-engineering")
   exerciseId String
   createdAt  DateTime @default(now())
 
-  @@id([userId, exerciseId])
+  @@id([userId, bookId, exerciseId])
 }
 
 /// One learner's study on one day in Africa/Lagos. Rebuilt from the raw activity above, so it can
-/// always be thrown away and recomputed.
+/// always be thrown away and recomputed. User-wide across all books.
 model StudyDay {
   userId         String
   /// YYYY-MM-DD in the pod's timezone.
@@ -291,6 +433,7 @@ model StudyDay {
 /// Both learners take the same ten questions on one section, alone, within 48 hours.
 model Duel {
   id                  String    @id @default(uuid())
+  bookId              String    @default("inference-engineering")
   sectionNumber       String
   challengerId        String
   opponentId          String
@@ -310,12 +453,13 @@ model Duel {
 
   @@index([challengerId])
   @@index([opponentId])
+  @@index([bookId])
 }
 
 /// The loser's explanation of the questions they missed: text per question, an audio file, or both.
 model TeachBack {
-  id        String   @id @default(uuid())
-  duelId    String   @unique
+  id        String          @id @default(uuid())
+  duelId    String          @unique
   userId    String
   /// [{ questionId, text }] for the questions the author missed on the first try.
   entries   Json
@@ -342,7 +486,9 @@ model TeachBackAudio {
 /// A copy of content/projects/<slug>/project.json and its brief, kept in sync at API start.
 model Project {
   slug               String       @id
-  number             Int          @unique
+  bookId             String       @default("inference-engineering")
+  book               Book         @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number             Int
   title              String
   chapter            Int
   unlockAfterSection String
@@ -350,6 +496,8 @@ model Project {
   brief              String
   updatedAt          DateTime     @updatedAt
   submissions        Submission[]
+
+  @@unique([bookId, number])
 }
 
 /// One learner's attempt at a project. Versions count up per learner per project.

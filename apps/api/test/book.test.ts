@@ -76,7 +76,9 @@ describe.skipIf(noTestDatabase)('book ingest', () => {
       'P.1.png',
     ]);
 
-    const kv = await testDb().glossaryTerm.findUnique({ where: { slug: 'kv-cache' } });
+    const kv = await testDb().glossaryTerm.findUnique({
+      where: { bookId_slug: { bookId: 'inference-engineering', slug: 'kv-cache' } },
+    });
     expect(kv?.sectionNumber).toBe('1.1');
   });
 

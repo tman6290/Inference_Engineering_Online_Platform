@@ -15,9 +15,11 @@ import {
 } from '@forward-pass/shared';
 import { Router, type Response } from 'express';
 import { authLocals, requireAuth } from '../auth/middleware';
+import { requestBookId, resolveBook } from '../books/default';
 import { sampleQuestions, seededRandom } from '../checkpoints/sample';
 import { answersByQuestion, questionState, summarize, tally } from '../checkpoints/state';
 import type { LoadedContent } from '../content/load';
+import { ContentResolver } from '../content/resolver';
 import type { AnswerRow, AttemptRow, Db } from '../db';
 import { sendError, sendValidationError } from '../http';
 import { readingOrder } from '../lessons/progress';
@@ -35,37 +37,44 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router {
   const router = Router();
+  const resolver = new ContentResolver(db, content);
   router.use(['/checkpoints', '/attempts', '/recall', '/duels/:id/attempt'], requireAuth);
 
   /** A solo attempt's bank, or for a recall attempt every covered section's questions together. */
-  function bankFor(attempt: AttemptRow): CheckpointBank | undefined {
-    if (attempt.kind !== 'recall') return content.banks.get(attempt.sectionNumber);
-    const banks = attempt.sectionNumbers.map((number) => content.banks.get(number));
-    if (banks.some((bank) => !bank)) return undefined;
+  async function bankFor(attempt: AttemptRow): Promise<CheckpointBank | null> {
+    if (attempt.kind !== 'recall') return resolver.getBank(attempt.bookId, attempt.sectionNumber);
+    const banks = await Promise.all(
+      attempt.sectionNumbers.map((number) => resolver.getBank(attempt.bookId, number)),
+    );
+    if (banks.some((bank) => !bank)) return null;
     return {
       sectionNumber: attempt.sectionNumber,
       questions: banks.flatMap((bank) => bank!.questions),
     };
   }
 
-  async function sectionOf(number: string) {
+  async function sectionOf(bookId: string, number: string) {
     const section = await db.section.findUnique({
-      where: { number },
+      where: { bookId_number: { bookId, number } },
       include: { chapter: true },
     });
     if (!section) return null;
     const last = await db.section.findFirst({
-      where: { chapterNumber: section.chapterNumber },
+      where: { bookId, chapterNumber: section.chapterNumber },
       orderBy: { orderIndex: 'desc' },
     });
     return { section, isLastInChapter: last?.number === number };
   }
 
-  async function projectFor(number: string, userId: string): Promise<AttemptResponse['project']> {
-    const found = await sectionOf(number);
+  async function projectFor(
+    bookId: string,
+    number: string,
+    userId: string,
+  ): Promise<AttemptResponse['project']> {
+    const found = await sectionOf(bookId, number);
     if (!found?.isLastInChapter) return null;
     const passed = await db.attempt.findFirst({
-      where: { userId, sectionNumber: number, kind: 'solo', passed: true },
+      where: { userId, bookId, sectionNumber: number, kind: 'solo', passed: true },
     });
     return {
       chapterNumber: found.section.chapterNumber,
@@ -102,10 +111,11 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
    */
   async function settleRecall(attempt: AttemptRow, answers: AnswerRow[]) {
     const grouped = answersByQuestion(answers);
-    const ratings = await latestRatings(db, attempt.userId);
+    const ratings = await latestRatings(db, attempt.userId, attempt.bookId);
     for (const number of attempt.sectionNumbers) {
+      const bank = await resolver.getBank(attempt.bookId, number);
       const asked = attempt.questionIds.filter((id) =>
-        content.banks.get(number)?.questions.some((question) => question.id === id),
+        bank?.questions.some((question) => question.id === id),
       );
       const missed = asked.map((id) => !grouped.get(id)?.[0]?.accepted);
       const twoInARow = missed.some((miss, index) => miss && missed[index + 1]);
@@ -113,7 +123,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
       const index = CONFIDENCE_LEVELS.indexOf(current);
       const level = twoInARow ? CONFIDENCE_LEVELS[Math.max(0, index - 1)]! : current;
       await db.confidenceRating.create({
-        data: { userId: attempt.userId, lessonId: number, level },
+        data: { userId: attempt.userId, bookId: attempt.bookId, lessonId: number, level },
       });
     }
   }
@@ -122,8 +132,8 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     const [answers, hinted, found, order] = await Promise.all([
       db.answer.findMany({ where: { attemptId: attempt.id } }),
       hintedIds(attempt.id),
-      sectionOf(attempt.sectionNumber),
-      readingOrder(db),
+      sectionOf(attempt.bookId, attempt.sectionNumber),
+      readingOrder(db, attempt.bookId),
     ]);
     const grouped = answersByQuestion(answers);
     const done = attempt.completedAt !== null;
@@ -144,7 +154,9 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
       },
       questions,
       project:
-        attempt.kind === 'solo' ? await projectFor(attempt.sectionNumber, attempt.userId) : null,
+        attempt.kind === 'solo'
+          ? await projectFor(attempt.bookId, attempt.sectionNumber, attempt.userId)
+          : null,
       next: !recall && position >= 0 ? (order[position + 1] ?? null) : null,
     };
   }
@@ -152,7 +164,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
   /** The signed-in learner's attempt with its bank, or null after sending a 404. */
   async function ownAttempt(res: Response, id: string) {
     const attempt = await db.attempt.findUnique({ where: { id } });
-    const bank = attempt ? bankFor(attempt) : undefined;
+    const bank = attempt ? await bankFor(attempt) : null;
     if (!attempt || attempt.userId !== authLocals(res).userId || !bank) {
       sendError(res, 404, 'not_found', 'No such attempt.');
       return null;
@@ -160,9 +172,9 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     return { attempt, bank };
   }
 
-  async function summaries(userId: string, sectionNumber?: string) {
+  async function summaries(userId: string, bookId: string, sectionNumber?: string) {
     const attempts = await db.attempt.findMany({
-      where: { userId, kind: 'solo', ...(sectionNumber ? { sectionNumber } : {}) },
+      where: { userId, bookId, kind: 'solo', ...(sectionNumber ? { sectionNumber } : {}) },
       orderBy: { startedAt: 'desc' },
     });
     const open = attempts.filter((attempt) => !attempt.completedAt).map((attempt) => attempt.id);
@@ -184,16 +196,19 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     );
   }
 
-  router.get('/checkpoints', async (_req, res) => {
+  router.get('/checkpoints', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const userId = authLocals(res).userId!;
+    const bankNumbers = await resolver.getBankSectionNumbers(book.id);
     const [sections, all, recall] = await Promise.all([
       db.section.findMany({
-        where: { number: { in: [...content.banks.keys()] } },
+        where: { bookId: book.id, number: { in: [...bankNumbers] } },
         include: { chapter: true },
         orderBy: { orderIndex: 'asc' },
       }),
-      summaries(userId),
-      recallQueue(db, userId),
+      summaries(userId, book.id),
+      recallQueue(db, userId, new Date(), book.id),
     ]);
 
     const body: CheckpointsResponse = {
@@ -217,57 +232,68 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     res.json(body);
   });
 
-  function parseSection(res: Response, raw: string): string | null {
+  async function parseSection(
+    res: Response,
+    bookId: string,
+    raw: string,
+  ): Promise<{ number: string; bank: CheckpointBank } | null> {
     const parsed = sectionNumberSchema.safeParse(raw);
     if (!parsed.success) {
       sendError(res, 400, 'invalid_section', 'Use a section number like 5.2.');
       return null;
     }
-    if (!content.banks.has(parsed.data)) {
+    const bank = await resolver.getBank(bookId, parsed.data);
+    if (!bank) {
       sendError(res, 404, 'not_found', `Section ${parsed.data} has no checkpoint yet.`);
       return null;
     }
-    return parsed.data;
+    return { number: parsed.data, bank };
   }
 
   router.get('/checkpoints/:section', async (req, res) => {
-    const number = parseSection(res, req.params.section);
-    if (!number) return;
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
+    const sec = await parseSection(res, book.id, req.params.section);
+    if (!sec) return;
+    const { number, bank } = sec;
     const userId = authLocals(res).userId!;
-    const found = await sectionOf(number);
+    const found = await sectionOf(book.id, number);
     if (!found) return sendError(res, 404, 'not_found', `No section ${number}.`);
-    const attempts = await summaries(userId, number);
+    const attempts = await summaries(userId, book.id, number);
     const body: CheckpointSectionResponse = {
       section: {
         number,
         title: found.section.title,
         chapterNumber: found.section.chapterNumber,
       },
-      bankSize: content.banks.get(number)!.questions.length,
+      bankSize: bank.questions.length,
       openAttemptId: attempts.find((attempt) => !attempt.completedAt)?.id ?? null,
       attempts: attempts.filter((attempt) => attempt.completedAt),
-      project: await projectFor(number, userId),
+      project: await projectFor(book.id, number, userId),
     };
     res.json(body);
   });
 
   // Starts an attempt, or returns the open one: a learner has at most one per section.
   router.post('/checkpoints/:section/attempts', async (req, res) => {
-    const number = parseSection(res, req.params.section);
-    if (!number) return;
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
+    const sec = await parseSection(res, book.id, req.params.section);
+    if (!sec) return;
+    const { number, bank } = sec;
     const userId = authLocals(res).userId!;
-    if (!(await sectionOf(number)))
+    if (!(await sectionOf(book.id, number)))
       return sendError(res, 404, 'not_found', `No section ${number}.`);
-    const bank = content.banks.get(number)!;
 
     const open = await db.attempt.findFirst({
-      where: { userId, sectionNumber: number, kind: 'solo', completedAt: null },
+      where: { userId, bookId: book.id, sectionNumber: number, kind: 'solo', completedAt: null },
     });
     if (open) return res.json(await attemptState(open, bank));
 
     const recent = await db.answer.findMany({
       where: {
         userId,
+        bookId: book.id,
         context: 'checkpoint',
         lessonId: number,
         firstTry: true,
@@ -280,6 +306,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     const attempt = await db.attempt.create({
       data: {
         userId,
+        bookId: book.id,
         sectionNumber: number,
         seed,
         questionIds: sampleQuestions(bank.questions, {
@@ -292,24 +319,32 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
   });
 
   // Spaced review: three questions from each due section, at most four sections. Resumes an open one.
-  router.post('/recall/attempts', async (_req, res) => {
+  router.post('/recall/attempts', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const userId = authLocals(res).userId!;
     const open = await db.attempt.findFirst({
-      where: { userId, kind: 'recall', completedAt: null },
+      where: { userId, bookId: book.id, kind: 'recall', completedAt: null },
     });
-    const openBank = open ? bankFor(open) : undefined;
+    const openBank = open ? await bankFor(open) : null;
     if (open && openBank) return res.json(await attemptState(open, openBank));
 
-    const due = (await recallQueue(db, userId))
-      .filter((item) => content.banks.has(item.lessonId))
+    const bankNumbers = await resolver.getBankSectionNumbers(book.id);
+    const due = (await recallQueue(db, userId, new Date(), book.id))
+      .filter((item) => bankNumbers.has(item.lessonId))
       .slice(0, RECALL_SECTIONS);
     if (!due.length) return sendError(res, 409, 'nothing_due', 'Nothing is due for recall yet.');
     const seed = randomUUID();
     const random = seededRandom(seed);
-    const questionIds = due.flatMap((item) =>
-      content.banks
-        .get(item.lessonId)!
-        .questions.map((question) => ({ id: question.id, order: random() }))
+    const banks = await Promise.all(
+      due.map(async (item) => ({
+        lessonId: item.lessonId,
+        bank: await resolver.getBank(book.id, item.lessonId),
+      })),
+    );
+    const questionIds = banks.flatMap(({ bank }) =>
+      (bank?.questions ?? [])
+        .map((question) => ({ id: question.id, order: random() }))
         .sort((a, b) => a.order - b.order)
         .slice(0, RECALL_QUESTIONS_PER_SECTION)
         .map((question) => question.id),
@@ -317,6 +352,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     const attempt = await db.attempt.create({
       data: {
         userId,
+        bookId: book.id,
         kind: 'recall',
         sectionNumber: due[0]!.lessonId,
         sectionNumbers: due.map((item) => item.lessonId),
@@ -324,7 +360,8 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
         questionIds,
       },
     });
-    res.status(201).json(await attemptState(attempt, bankFor(attempt)!));
+    const combinedBank = await bankFor(attempt);
+    res.status(201).json(await attemptState(attempt, combinedBank!));
   });
 
   // Each learner's duel attempt: the duel's fixed questions, taken alone. Resumes if started.
@@ -335,7 +372,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     if (!duel || (duel.challengerId !== userId && duel.opponentId !== userId)) {
       return sendError(res, 404, 'not_found', 'No such duel.');
     }
-    const bank = content.banks.get(duel.sectionNumber);
+    const bank = await resolver.getBank(duel.bookId, duel.sectionNumber);
     if (!bank) return sendError(res, 404, 'not_found', 'This section has no checkpoint now.');
     const field = duel.challengerId === userId ? 'challengerAttemptId' : 'opponentAttemptId';
     const existing = duel[field]
@@ -348,6 +385,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     const attempt = await db.attempt.create({
       data: {
         userId,
+        bookId: duel.bookId,
         kind: 'duel',
         sectionNumber: duel.sectionNumber,
         seed: duel.seed,
@@ -410,6 +448,7 @@ export function checkpointRouter({ db, content }: CheckpointRouterDeps): Router 
     await db.answer.create({
       data: {
         userId: attempt.userId,
+        bookId: attempt.bookId,
         lessonId: attempt.sectionNumber,
         questionId,
         context: 'checkpoint',

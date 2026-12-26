@@ -9,10 +9,12 @@ import {
 } from '@forward-pass/shared';
 import { Router } from 'express';
 import { authLocals, requireAuth } from '../auth/middleware';
-import { confidenceByLesson, progressByLesson, readStateOf } from '../lessons/progress';
+import { bookAccentOf, bookSourceKindOf, requestBookId, resolveBook } from '../books/default';
 import { emptyContent, type LoadedContent } from '../content/load';
+import { ContentResolver } from '../content/resolver';
 import type { Db } from '../db';
 import { sendError } from '../http';
+import { confidenceByLesson, progressByLesson, readStateOf } from '../lessons/progress';
 import { glossaryEntries } from '../search/docs';
 
 interface BookRouterDeps {
@@ -21,30 +23,47 @@ interface BookRouterDeps {
   figuresDir: string;
   /** Authored digests, for which lessons list each glossary term. */
   content?: LoadedContent;
+  /** Whether on-demand AI course compilation is configured. */
+  llmConfigured?: boolean;
 }
 
 const figureUrl = (number: string) => `/api/figures/${number}`;
 
-/** Book text is for the two signed-in learners only; every route here requires a session. */
-export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRouterDeps): Router {
+/** Book text is for the signed-in learners only; every route here requires a session. */
+export function bookRouter({
+  db,
+  figuresDir,
+  content = emptyContent(),
+  llmConfigured = false,
+}: BookRouterDeps): Router {
   const router = Router();
+  const resolver = new ContentResolver(db, content);
   router.use(['/book', '/glossary', '/figures'], requireAuth);
 
-  router.get('/book', async (_req, res) => {
+  router.get('/book', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const userId = authLocals(res).userId!;
-    const [pages, chapters, progress, confidence, finished] = await Promise.all([
-      db.bookPage.findMany({ where: { placement: 'front' }, orderBy: { orderIndex: 'asc' } }),
-      db.chapter.findMany({
-        orderBy: { number: 'asc' },
-        include: { sections: { orderBy: { orderIndex: 'asc' } } },
-      }),
-      progressByLesson(db, userId),
-      confidenceByLesson(db, userId),
-      db.attempt.findMany({
-        where: { userId, kind: 'solo', completedAt: { not: null } },
-        orderBy: { completedAt: 'asc' },
-      }),
-    ]);
+    const [pages, chapters, progress, confidence, finished, digestIds, bankNumbers] =
+      await Promise.all([
+        db.bookPage.findMany({
+          where: { bookId: book.id, placement: 'front' },
+          orderBy: { orderIndex: 'asc' },
+        }),
+        db.chapter.findMany({
+          where: { bookId: book.id },
+          orderBy: { number: 'asc' },
+          include: { sections: { orderBy: { orderIndex: 'asc' } } },
+        }),
+        progressByLesson(db, userId, book.id),
+        confidenceByLesson(db, userId, book.id),
+        db.attempt.findMany({
+          where: { userId, bookId: book.id, kind: 'solo', completedAt: { not: null } },
+          orderBy: { completedAt: 'asc' },
+        }),
+        resolver.getDigestLessonIds(book.id),
+        resolver.getBankSectionNumbers(book.id),
+      ]);
     // The latest finished checkpoint per section wins.
     const score = new Map(
       finished.map((attempt) => [
@@ -52,6 +71,11 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
         (attempt.firstTryAccepted ?? 0) / Math.max(1, attempt.questionIds.length),
       ]),
     );
+
+    const allSections = chapters.flatMap((chapter) => chapter.sections);
+    const gamifiedSectionCount = allSections.filter(
+      (section) => digestIds.has(section.number) || bankNumbers.has(section.number),
+    ).length;
 
     // Per chapter: how much is read, then a pipeline status. The first chapter that isn't done or
     // in progress, after the furthest one in progress, is "up next"; everything after is queued.
@@ -81,6 +105,18 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
     if (upNext >= 0) shaped[upNext]!.status = 'upNext';
 
     const body: BookResponse = {
+      book: {
+        id: book.id,
+        slug: book.slug,
+        title: book.title,
+        author: book.author,
+        subtitle: book.subtitle,
+        accent: bookAccentOf(book.accent),
+        sourceKind: bookSourceKindOf(book.sourceKind),
+        isDefault: book.isDefault,
+        sectionCount: allSections.length,
+        gamifiedSectionCount,
+      },
       frontMatter: pages.map(({ slug, title, summary }) => ({
         slug,
         title,
@@ -111,22 +147,27 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
           readState: readStateOf(progress.get(section.number)),
           confidence: confidence.get(section.number) ?? null,
           checkpointScore: score.get(section.number) ?? null,
+          hasDigest: digestIds.has(section.number),
+          hasCheckpoint: bankNumbers.has(section.number),
         })),
       })),
-      decoded: chapters
-        .flatMap((chapter) => chapter.sections)
-        .filter((section) => readStateOf(progress.get(section.number)) === 'read').length,
+      decoded: allSections.filter((section) => readStateOf(progress.get(section.number)) === 'read')
+        .length,
+      sectionCount: allSections.length,
+      llmConfigured,
     };
     res.json(body);
   });
 
   router.get('/book/sections/:number', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const parsed = sectionNumberSchema.safeParse(req.params.number);
     if (!parsed.success)
       return sendError(res, 400, 'invalid_section', 'Use a section number like 5.2.');
 
     const section = await db.section.findUnique({
-      where: { number: parsed.data },
+      where: { bookId_number: { bookId: book.id, number: parsed.data } },
       include: {
         chapter: true,
         subsections: { orderBy: { orderIndex: 'asc' } },
@@ -137,12 +178,12 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
 
     const [previous, next] = await Promise.all([
       db.section.findFirst({
-        where: { orderIndex: { lt: section.orderIndex } },
+        where: { bookId: book.id, orderIndex: { lt: section.orderIndex } },
         orderBy: { orderIndex: 'desc' },
         select: { number: true, title: true },
       }),
       db.section.findFirst({
-        where: { orderIndex: { gt: section.orderIndex } },
+        where: { bookId: book.id, orderIndex: { gt: section.orderIndex } },
         orderBy: { orderIndex: 'asc' },
         select: { number: true, title: true },
       }),
@@ -183,8 +224,10 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
   });
 
   router.get('/glossary', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 80) : '';
-    const terms = await glossaryEntries(db, content, { q });
+    const terms = await glossaryEntries(db, content, { q }, book.id);
     // Matches on the term itself first, then matches in the definition.
     const needle = q.toLowerCase();
     const ranked = q
@@ -199,12 +242,14 @@ export function bookRouter({ db, figuresDir, content = emptyContent() }: BookRou
   });
 
   router.get('/figures/:number', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const parsed = figureNumberSchema.safeParse(req.params.number);
     if (!parsed.success)
       return sendError(res, 400, 'invalid_figure', 'Use a figure number like 5.3.');
 
     const figure = await db.figure.findUnique({
-      where: { number: parsed.data },
+      where: { bookId_number: { bookId: book.id, number: parsed.data } },
       include: { image: true },
     });
     if (!figure) return sendError(res, 404, 'not_found', `No figure ${parsed.data}.`);

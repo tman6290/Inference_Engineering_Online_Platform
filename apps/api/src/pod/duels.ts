@@ -1,5 +1,6 @@
-import type { DuelView, TeachBackView } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, type DuelView, type TeachBackView } from '@forward-pass/shared';
 import type { LoadedContent } from '../content/load';
+import { ContentResolver } from '../content/resolver';
 import type { AttemptRow, Db } from '../db';
 import { answersByQuestion } from '../checkpoints/state';
 
@@ -161,16 +162,20 @@ export async function duelView(
   };
 }
 
-/** Every duel this learner is in, newest first, as they see it. */
-export async function duelsFor(db: Db, userId: string): Promise<DuelView[]> {
+/** Every duel this learner is in for a book, newest first, as they see it. */
+export async function duelsFor(
+  db: Db,
+  userId: string,
+  bookId: string = DEFAULT_BOOK_ID,
+): Promise<DuelView[]> {
   await expireDuels(db);
   const [duels, users, sections] = await Promise.all([
     db.duel.findMany({
-      where: { OR: [{ challengerId: userId }, { opponentId: userId }] },
+      where: { bookId, OR: [{ challengerId: userId }, { opponentId: userId }] },
       orderBy: { createdAt: 'desc' },
     }),
     db.user.findMany(),
-    db.section.findMany({ select: { number: true, title: true } }),
+    db.section.findMany({ where: { bookId }, select: { number: true, title: true } }),
   ]);
   const titles = new Map(sections.map((section) => [section.number, section.title]));
   return Promise.all(
@@ -180,10 +185,14 @@ export async function duelsFor(db: Db, userId: string): Promise<DuelView[]> {
   );
 }
 
-/** Wins, losses and draws over complete duels. Expired duels count for nobody. */
-export async function duelRecord(db: Db, userId: string) {
+/** Wins, losses and draws over complete duels in a book. Expired duels count for nobody. */
+export async function duelRecord(db: Db, userId: string, bookId: string = DEFAULT_BOOK_ID) {
   const complete = await db.duel.findMany({
-    where: { status: 'complete', OR: [{ challengerId: userId }, { opponentId: userId }] },
+    where: {
+      bookId,
+      status: 'complete',
+      OR: [{ challengerId: userId }, { opponentId: userId }],
+    },
   });
   return {
     wins: complete.filter((duel) => duel.winnerId === userId).length,
@@ -193,17 +202,31 @@ export async function duelRecord(db: Db, userId: string) {
 }
 
 /** Sections both learners have read that have a bank, in reading order. */
-export async function sharedSections(db: Db, content: LoadedContent, a: string, b: string) {
-  const [reads, sections] = await Promise.all([
-    db.lessonProgress.findMany({ where: { userId: { in: [a, b] }, readAt: { not: null } } }),
-    db.section.findMany({ orderBy: { orderIndex: 'asc' }, select: { number: true, title: true } }),
+export async function sharedSections(
+  db: Db,
+  content: LoadedContent,
+  a: string,
+  b: string,
+  bookId: string = DEFAULT_BOOK_ID,
+) {
+  const resolver = new ContentResolver(db, content);
+  const [reads, sections, bankNumbers] = await Promise.all([
+    db.lessonProgress.findMany({
+      where: { bookId, userId: { in: [a, b] }, readAt: { not: null } },
+    }),
+    db.section.findMany({
+      where: { bookId },
+      orderBy: { orderIndex: 'asc' },
+      select: { number: true, title: true },
+    }),
+    resolver.getBankSectionNumbers(bookId),
   ]);
   const readBy = (userId: string) =>
     new Set(reads.filter((row) => row.userId === userId).map((row) => row.lessonId));
   const [readA, readB] = [readBy(a), readBy(b)];
   return sections.filter(
     (section) =>
-      content.banks.has(section.number) && readA.has(section.number) && readB.has(section.number),
+      bankNumbers.has(section.number) && readA.has(section.number) && readB.has(section.number),
   );
 }
 
@@ -216,10 +239,11 @@ export async function challengeFor(
   content: LoadedContent,
   userId: string,
   partnerId: string,
+  bookId: string = DEFAULT_BOOK_ID,
 ) {
   const [shared, duels] = await Promise.all([
-    sharedSections(db, content, userId, partnerId),
-    db.duel.findMany({ select: { sectionNumber: true, status: true } }),
+    sharedSections(db, content, userId, partnerId, bookId),
+    db.duel.findMany({ where: { bookId }, select: { sectionNumber: true, status: true } }),
   ]);
   const busy = new Set(duels.filter((d) => LIVE.includes(d.status)).map((d) => d.sectionNumber));
   const duelled = new Set(duels.map((d) => d.sectionNumber));
@@ -236,9 +260,11 @@ export async function teachBacksFor(
   content: LoadedContent,
   userId: string,
   sectionNumber: string,
+  bookId: string = DEFAULT_BOOK_ID,
 ): Promise<TeachBackView[]> {
   const duels = await db.duel.findMany({
     where: {
+      bookId,
       sectionNumber,
       status: 'complete',
       OR: [{ challengerId: userId }, { opponentId: userId }],
@@ -260,11 +286,14 @@ export async function teachBackView(
 ): Promise<TeachBackView | null> {
   const row = await db.teachBack.findUnique({ where: { duelId: duel.id } });
   if (!row || !(await teachBackRecorded(db, duel))) return null;
-  const [author, section] = await Promise.all([
+  const resolver = new ContentResolver(db, content);
+  const [author, section, bank] = await Promise.all([
     db.user.findUnique({ where: { id: row.userId } }),
-    db.section.findUnique({ where: { number: duel.sectionNumber } }),
+    db.section.findUnique({
+      where: { bookId_number: { bookId: duel.bookId, number: duel.sectionNumber } },
+    }),
+    resolver.getBank(duel.bookId, duel.sectionNumber),
   ]);
-  const bank = content.banks.get(duel.sectionNumber);
   const entries = (row.entries as { questionId: string; text: string }[]) ?? [];
   return {
     duelId: duel.id,

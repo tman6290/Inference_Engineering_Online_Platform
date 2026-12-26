@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { outlineSchema, type Outline } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, outlineSchema, type Outline } from '@forward-pass/shared';
 import type { Db } from '../db';
 import {
   countUnnumberedImages,
@@ -227,21 +227,31 @@ export async function ingestBook(options: IngestOptions): Promise<IngestReport> 
     figureStats.downloaded++;
   }
 
-  const database = await storeBook(db, book, fileNames);
+  const database = await storeBook(db, book, fileNames, DEFAULT_BOOK_ID);
 
   // The image bytes also go in the database, so an API host without content/figures serves them.
   // Only images the database lacks are sent, unless --force refetched everything.
+  const figureRows = await db.figure.findMany({
+    where: { bookId: DEFAULT_BOOK_ID },
+    select: { id: true, number: true },
+  });
+  const figureIdByNumber = new Map(figureRows.map((row) => [row.number, row.id]));
   const stored = new Set(
-    (await db.figureImage.findMany({ select: { figureNumber: true } })).map(
-      (row) => row.figureNumber,
-    ),
+    (
+      await db.figureImage.findMany({
+        where: { figureId: { in: figureRows.map((row) => row.id) } },
+        select: { figureId: true },
+      })
+    ).map((row) => row.figureId),
   );
   for (const [number, fileName] of fileNames) {
-    if (!force && stored.has(number)) continue;
+    const figureId = figureIdByNumber.get(number);
+    if (!figureId) continue;
+    if (!force && stored.has(figureId)) continue;
     const data = new Uint8Array(await readFile(path.join(figuresDir, fileName)));
     await db.figureImage.upsert({
-      where: { figureNumber: number },
-      create: { figureNumber: number, data },
+      where: { figureId },
+      create: { figureId, data },
       update: { data },
     });
     figureStats.stored++;

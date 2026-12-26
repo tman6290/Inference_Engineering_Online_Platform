@@ -3,6 +3,7 @@ import {
   createSubmissionRequestSchema,
   CRITIQUES_PER_HOUR,
   critiqueOutputSchema,
+  DEFAULT_BOOK_ID,
   runnerReportSchema,
   SUBMISSION_FILE_TYPES,
   SUBMISSION_FILES_MAX_BYTES,
@@ -52,7 +53,13 @@ export function projectRouter({
   /** Whether the learner passed the checkpoint that opens a project. */
   async function unlocked(userId: string, spec: ProjectSpec) {
     const passed = await db.attempt.findFirst({
-      where: { userId, kind: 'solo', sectionNumber: spec.unlockAfterSection, passed: true },
+      where: {
+        userId,
+        bookId: DEFAULT_BOOK_ID,
+        kind: 'solo',
+        sectionNumber: spec.unlockAfterSection,
+        passed: true,
+      },
     });
     return Boolean(passed);
   }
@@ -94,7 +101,9 @@ export function projectRouter({
 
   async function cardOf(userId: string, spec: ProjectSpec): Promise<ProjectCard> {
     const [chapter, latest, open] = await Promise.all([
-      db.chapter.findUnique({ where: { number: spec.chapter } }),
+      db.chapter.findUnique({
+        where: { bookId_number: { bookId: DEFAULT_BOOK_ID, number: spec.chapter } },
+      }),
       db.submission.findFirst({
         where: { userId, projectSlug: spec.slug },
         orderBy: { version: 'desc' },
@@ -144,7 +153,7 @@ export function projectRouter({
         orderBy: { version: 'desc' },
       }),
       db.section.findMany({
-        where: { number: { in: spec.bookSections } },
+        where: { bookId: DEFAULT_BOOK_ID, number: { in: spec.bookSections } },
         orderBy: { orderIndex: 'asc' },
       }),
       critiquesLeft(userId),

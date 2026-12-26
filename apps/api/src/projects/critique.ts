@@ -1,5 +1,6 @@
 import {
   critiqueOutputSchema,
+  DEFAULT_BOOK_ID,
   PORTFOLIO_DIMENSION_SHARE,
   PORTFOLIO_TOTAL,
   runnerReportSchema,
@@ -151,7 +152,7 @@ export function finalise(
 /** The book text for each of a spec's sections, from the ingested book in the database. */
 async function bookText(db: Db, numbers: string[]) {
   const sections = await db.section.findMany({
-    where: { number: { in: numbers } },
+    where: { bookId: DEFAULT_BOOK_ID, number: { in: numbers } },
     include: { subsections: { orderBy: { orderIndex: 'asc' } } },
     orderBy: { orderIndex: 'asc' },
   });

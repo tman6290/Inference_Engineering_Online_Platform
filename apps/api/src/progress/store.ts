@@ -1,4 +1,4 @@
-import type { RecallItem } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, type RecallItem } from '@forward-pass/shared';
 import type { Db } from '../db';
 import { readingOrder } from '../lessons/progress';
 import {
@@ -99,10 +99,10 @@ export function scheduleNightlyRebuild(db: Db, log: (message: string) => void = 
   return () => clearTimeout(timer);
 }
 
-/** Latest confidence rating per lesson, with its date. */
-export async function latestRatings(db: Db, userId: string) {
+/** Latest confidence rating per lesson in one book, with its date. */
+export async function latestRatings(db: Db, userId: string, bookId: string = DEFAULT_BOOK_ID) {
   const ratings = await db.confidenceRating.findMany({
-    where: { userId },
+    where: { userId, bookId },
     orderBy: { createdAt: 'desc' },
   });
   const latest = new Map<string, (typeof ratings)[number]>();
@@ -112,11 +112,16 @@ export async function latestRatings(db: Db, userId: string) {
 }
 
 /** Sections due for recall: rated solid 21+ days ago or okay 10+ days ago, oldest first. */
-export async function recallQueue(db: Db, userId: string, now = new Date()): Promise<RecallItem[]> {
+export async function recallQueue(
+  db: Db,
+  userId: string,
+  now = new Date(),
+  bookId: string = DEFAULT_BOOK_ID,
+): Promise<RecallItem[]> {
   const [latest, order, sections] = await Promise.all([
-    latestRatings(db, userId),
-    readingOrder(db),
-    db.section.findMany({ select: { number: true } }),
+    latestRatings(db, userId, bookId),
+    readingOrder(db, bookId),
+    db.section.findMany({ where: { bookId }, select: { number: true } }),
   ]);
   // Numbered sections only: the Preface and Chapter 0 have no checkpoint to recall with.
   const numbered = new Set(sections.map((section) => section.number));
@@ -136,18 +141,26 @@ export async function recallQueue(db: Db, userId: string, now = new Date()): Pro
     }));
 }
 
-/** First-try acceptance across every graded answer: [accepted, answered]. */
-export async function firstTryCounts(db: Db, userId: string): Promise<[number, number]> {
+/** First-try acceptance across every graded answer in one book: [accepted, answered]. */
+export async function firstTryCounts(
+  db: Db,
+  userId: string,
+  bookId: string = DEFAULT_BOOK_ID,
+): Promise<[number, number]> {
   return Promise.all([
-    db.answer.count({ where: { userId, firstTry: true, accepted: true } }),
-    db.answer.count({ where: { userId, firstTry: true } }),
+    db.answer.count({ where: { userId, bookId, firstTry: true, accepted: true } }),
+    db.answer.count({ where: { userId, bookId, firstTry: true } }),
   ]);
 }
 
-/** The latest finished solo checkpoint's acceptance per section. */
-export async function latestAcceptance(db: Db, userId: string): Promise<Map<string, number>> {
+/** The latest finished solo checkpoint's acceptance per section in one book. */
+export async function latestAcceptance(
+  db: Db,
+  userId: string,
+  bookId: string = DEFAULT_BOOK_ID,
+): Promise<Map<string, number>> {
   const finished = await db.attempt.findMany({
-    where: { userId, kind: 'solo', completedAt: { not: null } },
+    where: { userId, bookId, kind: 'solo', completedAt: { not: null } },
     orderBy: { completedAt: 'asc' },
   });
   return new Map(

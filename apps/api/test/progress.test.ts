@@ -17,6 +17,7 @@ import { studyDate, uptime } from '../src/progress/days';
 import { studyDaysOf } from '../src/progress/store';
 import { fixtureFetcher, INDEX_URL } from './fixtures/book';
 import { bank11, digest11, rightAnswer, writeContent, wrongAnswer } from './fixtures/content';
+import { DEFAULT_BOOK_ID } from '@forward-pass/shared';
 import { noTestDatabase, registeredAgent, resetDatabase, testApp, testDb } from './helpers';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -28,11 +29,16 @@ let content: LoadedContent;
 /** The toy book has two numbered sections; add eighteen more so a seed can show a pace. */
 async function moreSections() {
   const db = testDb();
+  const chapter = await db.chapter.findUniqueOrThrow({
+    where: { bookId_number: { bookId: DEFAULT_BOOK_ID, number: 1 } },
+  });
   for (let n = 3; n <= 20; n++) {
     await db.section.create({
       data: {
+        bookId: DEFAULT_BOOK_ID,
         number: `1.${n}`,
         chapterNumber: 1,
+        chapterId: chapter.id,
         slug: `toy-${n}`,
         title: `Toy Section ${n}`,
         summary: 'Made up for tests.',

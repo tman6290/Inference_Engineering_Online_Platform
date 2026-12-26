@@ -1,24 +1,26 @@
+import path from 'node:path';
 import cookieParser from 'cookie-parser';
 import express, { type ErrorRequestHandler, type Express, type RequestHandler } from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { loadSession } from './auth/middleware';
 import type { SessionSettings } from './auth/sessions';
+import type { CourseCompiler } from './books/compiler';
+import { repoRoot } from './config';
+import { emptyContent, type LoadedContent } from './content/load';
 import type { Db } from './db';
 import { sendError } from './http';
-import path from 'node:path';
-import { repoRoot } from './config';
 import { authRouter } from './routes/auth';
 import { bookRouter } from './routes/book';
 import { checkpointRouter } from './routes/checkpoints';
 import { exerciseRouter } from './routes/exercises';
+import { healthRouter } from './routes/health';
 import { lessonRouter } from './routes/lessons';
+import { libraryRouter } from './routes/library';
 import { podRouter } from './routes/pod';
 import { portfolioRouter } from './routes/portfolio';
 import { progressRouter } from './routes/progress';
 import { projectRouter, type CritiqueRunner } from './routes/projects';
 import { searchRouter } from './routes/search';
-import { emptyContent, type LoadedContent } from './content/load';
-import { healthRouter } from './routes/health';
 
 export interface AppDeps {
   db: Db;
@@ -39,6 +41,8 @@ export interface AppDeps {
   runnerToken?: string;
   /** Critiques a checked submission. Without one, checked submissions fail with a clear reason. */
   critique?: CritiqueRunner;
+  /** On-demand AI course compiler. Without one, generation returns 503 llm_not_configured. */
+  compiler?: CourseCompiler;
   /** Turns the case-study HTML into PDF bytes. Defaults to headless Chromium. */
   pdf?: (html: string) => Promise<Buffer>;
 }
@@ -47,10 +51,12 @@ export function createApp(deps: AppDeps): Express {
   const app = express();
   app.disable('x-powered-by');
   if (deps.trustProxy) app.set('trust proxy', deps.trustProxy);
-  // The runner's reports carry logs and source files, so internal routes parse their own bodies.
+  // Internal runner routes and textbook upload/create routes parse their own bodies (large JSON or binary PDF/images).
   const json = express.json({ limit: '1mb' });
   app.use((req, res, next) =>
-    req.path.startsWith('/api/internal/') ? next() : json(req, res, next),
+    req.path.startsWith('/api/internal/') || req.path.startsWith('/api/books')
+      ? next()
+      : json(req, res, next),
   );
   app.use(cookieParser());
 
@@ -64,22 +70,26 @@ export function createApp(deps: AppDeps): Express {
       sendError(res, 429, 'rate_limited', 'Too many attempts. Wait a minute.'),
   });
 
+  const content = deps.content ?? emptyContent();
+  const llmConfigured = Boolean(deps.compiler);
+
   app.use('/api', healthRouter);
   app.use('/api', loadSession(deps.db, deps.sessions));
   app.use(
     '/api',
     authRouter({ db: deps.db, sessions: deps.sessions, inviteCodes: deps.inviteCodes, limiter }),
   );
+  app.use('/api', libraryRouter({ db: deps.db, content, compiler: deps.compiler }));
   app.use(
     '/api',
     bookRouter({
       db: deps.db,
       figuresDir: deps.figuresDir ?? path.join(repoRoot, 'content', 'figures'),
-      content: deps.content,
+      content,
+      llmConfigured,
     }),
   );
-  const content = deps.content ?? emptyContent();
-  app.use('/api', lessonRouter({ db: deps.db, content }));
+  app.use('/api', lessonRouter({ db: deps.db, content, llmConfigured }));
   app.use('/api', checkpointRouter({ db: deps.db, content }));
   app.use('/api', exerciseRouter({ db: deps.db, content }));
   app.use('/api', searchRouter({ db: deps.db, content }));

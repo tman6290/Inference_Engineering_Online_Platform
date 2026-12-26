@@ -1,6 +1,7 @@
 import {
   CASE_STUDY_CHARTS,
   critiqueOutputSchema,
+  DEFAULT_BOOK_ID,
   extractDecision,
   type CaseStudy,
   type CritiqueOutput,
@@ -83,9 +84,12 @@ async function publicSubmissions(db: Db, userId: string) {
 /** Chapters whose every numbered section has a passed checkpoint. */
 async function chaptersComplete(db: Db, userId: string) {
   const [chapters, passed] = await Promise.all([
-    db.chapter.findMany({ where: { number: { gt: 0 } }, include: { sections: true } }),
+    db.chapter.findMany({
+      where: { bookId: DEFAULT_BOOK_ID, number: { gt: 0 } },
+      include: { sections: true },
+    }),
     db.attempt.findMany({
-      where: { userId, kind: 'solo', passed: true },
+      where: { userId, bookId: DEFAULT_BOOK_ID, kind: 'solo', passed: true },
       select: { sectionNumber: true },
     }),
   ]);
@@ -160,7 +164,9 @@ export async function caseStudyOf(
   const critique = critiqueOf(row);
   if (!spec || !critique) return null;
   const [chapter, charts] = await Promise.all([
-    db.chapter.findUnique({ where: { number: spec.chapter } }),
+    db.chapter.findUnique({
+      where: { bookId_number: { bookId: DEFAULT_BOOK_ID, number: spec.chapter } },
+    }),
     chartsOf(db, row.id),
   ]);
   return {

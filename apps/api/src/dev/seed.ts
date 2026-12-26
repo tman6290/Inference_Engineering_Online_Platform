@@ -1,4 +1,4 @@
-import { CHECKPOINT_PASS, type Confidence } from '@forward-pass/shared';
+import { CHECKPOINT_PASS, DEFAULT_BOOK_ID, type Confidence } from '@forward-pass/shared';
 import { hashPassword } from '../auth/password';
 import { sampleQuestions, seededRandom } from '../checkpoints/sample';
 import type { LoadedContent } from '../content/load';
@@ -45,7 +45,7 @@ export async function seedActivity(
       'This database has real accounts. The seed writes made-up activity, so run it on an empty database.',
     );
   }
-  const order = await readingOrder(db);
+  const order = await readingOrder(db, DEFAULT_BOOK_ID);
   if (!order.length) throw new SeedRefused('Ingest the book first: pnpm content:ingest.');
 
   const passwordHash = await hashPassword(password);
@@ -104,6 +104,7 @@ export async function seedActivity(
         await db.readingEvent.create({
           data: {
             userId: user.id,
+            bookId: DEFAULT_BOOK_ID,
             lessonId: order[next]?.id ?? order.at(-1)!.id,
             startedAt,
             endedAt,
@@ -121,6 +122,7 @@ export async function seedActivity(
       await db.lessonProgress.create({
         data: {
           userId: user.id,
+          bookId: DEFAULT_BOOK_ID,
           lessonId: lesson.id,
           maxScrollPct: 100,
           readAt,
@@ -130,7 +132,13 @@ export async function seedActivity(
       const roll = random();
       const level: Confidence = roll < 0.2 ? 'shaky' : roll < 0.6 ? 'okay' : 'solid';
       await db.confidenceRating.create({
-        data: { userId: user.id, lessonId: lesson.id, level, createdAt: readAt },
+        data: {
+          userId: user.id,
+          bookId: DEFAULT_BOOK_ID,
+          lessonId: lesson.id,
+          level,
+          createdAt: readAt,
+        },
       });
 
       const digest = content.digests.get(lesson.id);
@@ -138,6 +146,7 @@ export async function seedActivity(
         await db.answer.create({
           data: {
             userId: user.id,
+            bookId: DEFAULT_BOOK_ID,
             lessonId: lesson.id,
             questionId: digest.checkQuestion.id,
             context: 'check',
@@ -161,6 +170,7 @@ export async function seedActivity(
         const attempt = await db.attempt.create({
           data: {
             userId: user.id,
+            bookId: DEFAULT_BOOK_ID,
             sectionNumber: lesson.id,
             seed: `${seed}:${lesson.id}`,
             questionIds,
@@ -174,6 +184,7 @@ export async function seedActivity(
         await db.answer.createMany({
           data: questionIds.map((questionId, index) => ({
             userId: user.id,
+            bookId: DEFAULT_BOOK_ID,
             lessonId: lesson.id,
             questionId,
             context: 'checkpoint',
@@ -195,6 +206,7 @@ export async function seedActivity(
       await db.lessonProgress.create({
         data: {
           userId: user.id,
+          bookId: DEFAULT_BOOK_ID,
           lessonId: current.id,
           maxScrollPct: Math.round(between(15, 70)),
           updatedAt: lastStudy ?? now,

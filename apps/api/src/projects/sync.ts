@@ -1,3 +1,5 @@
+import { DEFAULT_BOOK_ID } from '@forward-pass/shared';
+import { ensureDefaultBook } from '../books/default';
 import type { LoadedContent } from '../content/load';
 import type { Db } from '../db';
 
@@ -7,8 +9,10 @@ import type { Db } from '../db';
  * them. Returns how many specs were written.
  */
 export async function syncProjects(db: Db, content: LoadedContent): Promise<number> {
+  await ensureDefaultBook(db);
   for (const { spec, brief } of content.projects.values()) {
     const data = {
+      bookId: DEFAULT_BOOK_ID,
       number: spec.number,
       title: spec.title,
       chapter: spec.chapter,
@@ -19,7 +23,12 @@ export async function syncProjects(db: Db, content: LoadedContent): Promise<numb
     };
     // Free the number first if another slug held it, e.g. after a project was renamed.
     await db.project.deleteMany({
-      where: { number: spec.number, slug: { not: spec.slug }, submissions: { none: {} } },
+      where: {
+        bookId: DEFAULT_BOOK_ID,
+        number: spec.number,
+        slug: { not: spec.slug },
+        submissions: { none: {} },
+      },
     });
     await db.project.upsert({
       where: { slug: spec.slug },

@@ -15,25 +15,35 @@ import {
 import { Router, type Response } from 'express';
 import { authLocals, requireAuth } from '../auth/middleware';
 import { countWords, readingMinutes, slugify, stripPageHeader } from '../book/parse';
+import {
+  bookAccentOf,
+  bookSourceKindOf,
+  requestBookId,
+  resolveBook,
+  toGenerationJob,
+} from '../books/default';
 import type { LoadedContent } from '../content/load';
+import { ContentResolver } from '../content/resolver';
 import type { Db } from '../db';
 import { sendError, sendValidationError } from '../http';
-import { teachBacksFor } from '../pod/duels';
-import { exerciseSummaries } from './exercises';
 import {
   confidenceByLesson,
   progressByLesson,
   readingOrder,
   readStateOf,
 } from '../lessons/progress';
+import { teachBacksFor } from '../pod/duels';
+import { exerciseSummaries } from './exercises';
 
 interface LessonRouterDeps {
   db: Db;
   content: LoadedContent;
+  llmConfigured?: boolean;
 }
 
 /** After this many misses the check question shows its explanation anyway. */
 const REVEAL_AFTER_ATTEMPTS = 3;
+const RECENT_JOB_MS = 2 * 60 * 1000;
 
 const figureUrl = (number: string) => `/api/figures/${number}`;
 
@@ -50,29 +60,43 @@ function parseLessonId(res: Response, raw: string): string | null {
   return parsed.data;
 }
 
-export function lessonRouter({ db, content }: LessonRouterDeps): Router {
+export function lessonRouter({ db, content, llmConfigured = false }: LessonRouterDeps): Router {
   const router = Router();
+  const resolver = new ContentResolver(db, content);
   router.use(['/lessons', '/sections'], requireAuth);
   router.use('/book/sections/:number/digest', requireAuth);
 
-  /** Whether a lesson exists in the ingested book. */
-  async function lessonExists(id: string): Promise<boolean> {
-    if (id === 'preface')
-      return Boolean(await db.bookPage.findUnique({ where: { slug: 'preface' } }));
-    if (id === '0') return Boolean(await db.chapter.findUnique({ where: { number: 0 } }));
-    return Boolean(await db.section.findUnique({ where: { number: id } }));
+  /** Whether a lesson exists in the requested book. */
+  async function lessonExists(bookId: string, id: string): Promise<boolean> {
+    if (id === 'preface') {
+      return Boolean(
+        await db.bookPage.findUnique({ where: { bookId_slug: { bookId, slug: 'preface' } } }),
+      );
+    }
+    if (id === '0') {
+      return Boolean(
+        await db.chapter.findUnique({ where: { bookId_number: { bookId, number: 0 } } }),
+      );
+    }
+    return Boolean(
+      await db.section.findUnique({ where: { bookId_number: { bookId, number: id } } }),
+    );
   }
 
-  router.get('/book/sections/:number/digest', (req, res) => {
+  router.get('/book/sections/:number/digest', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const parsed = sectionNumberSchema.safeParse(req.params.number);
     if (!parsed.success)
       return sendError(res, 400, 'invalid_section', 'Use a section number like 5.2.');
-    const digest = content.digests.get(parsed.data);
+    const digest = await resolver.getDigest(book.id, parsed.data);
     const body: DigestResponse = { digest: digest ? toPublicDigest(digest) : null };
     res.json(body);
   });
 
   router.get('/lessons/:id', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const id = parseLessonId(res, req.params.id);
     if (!id) return;
     const userId = authLocals(res).userId!;
@@ -89,9 +113,11 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
     let boldTerms: string[] = [];
 
     if (id === 'preface') {
-      const page = await db.bookPage.findUnique({ where: { slug: 'preface' } });
+      const page = await db.bookPage.findUnique({
+        where: { bookId_slug: { bookId: book.id, slug: 'preface' } },
+      });
       if (!page) return sendError(res, 404, 'not_found', 'The Preface has not been ingested.');
-      const rows = await db.figure.findMany({ where: { pageSlug: 'preface' } });
+      const rows = await db.figure.findMany({ where: { bookId: book.id, pageSlug: 'preface' } });
       kind = 'page';
       title = page.title;
       summary = page.summary;
@@ -104,7 +130,7 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
       }));
     } else if (id === '0') {
       const chapter = await db.chapter.findUnique({
-        where: { number: 0 },
+        where: { bookId_number: { bookId: book.id, number: 0 } },
         include: { figures: { where: { sectionNumber: null } } },
       });
       if (!chapter) return sendError(res, 404, 'not_found', 'Chapter 0 has not been ingested.');
@@ -121,7 +147,7 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
       }));
     } else {
       const section = await db.section.findUnique({
-        where: { number: id },
+        where: { bookId_number: { bookId: book.id, number: id } },
         include: { subsections: { orderBy: { orderIndex: 'asc' } }, figures: true },
       });
       if (!section) return sendError(res, 404, 'not_found', `No section ${id}.`);
@@ -148,36 +174,61 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
 
     const wordCount =
       countWords(intro) + subsections.reduce((sum, sub) => sum + countWords(sub.markdown), 0);
-    const [order, progress, confidence, users, notes, answers, chapter, exercises] =
-      await Promise.all([
-        readingOrder(db),
-        progressByLesson(db, userId),
-        confidenceByLesson(db, userId),
-        db.user.findMany({ orderBy: { createdAt: 'asc' } }),
-        db.note.findMany({ where: { lessonId: id } }),
-        db.answer.findMany({
-          where: { userId, lessonId: id, context: 'check' },
-          orderBy: { createdAt: 'asc' },
-        }),
-        chapterNumber === null
-          ? null
-          : db.chapter.findUnique({
-              where: { number: chapterNumber },
-              include: {
-                sections: {
-                  orderBy: { orderIndex: 'asc' },
-                  include: { subsections: { orderBy: { orderIndex: 'asc' } } },
-                },
+    const [
+      order,
+      progress,
+      confidence,
+      users,
+      notes,
+      answers,
+      chapter,
+      exercises,
+      digest,
+      bank,
+      jobs,
+    ] = await Promise.all([
+      readingOrder(db, book.id),
+      progressByLesson(db, userId, book.id),
+      confidenceByLesson(db, userId, book.id),
+      db.user.findMany({ orderBy: { createdAt: 'asc' } }),
+      db.note.findMany({ where: { bookId: book.id, lessonId: id } }),
+      db.answer.findMany({
+        where: { userId, bookId: book.id, lessonId: id, context: 'check' },
+        orderBy: { createdAt: 'asc' },
+      }),
+      chapterNumber === null
+        ? null
+        : db.chapter.findUnique({
+            where: { bookId_number: { bookId: book.id, number: chapterNumber } },
+            include: {
+              sections: {
+                orderBy: { orderIndex: 'asc' },
+                include: { subsections: { orderBy: { orderIndex: 'asc' } } },
               },
-            }),
-        exerciseSummaries(db, content, userId, id),
-      ]);
+            },
+          }),
+      exerciseSummaries(db, content, userId, id, book.id),
+      resolver.getDigest(book.id, id),
+      kind === 'section' ? resolver.getBank(book.id, id) : Promise.resolve(null),
+      db.generationJob.findMany({
+        where: {
+          bookId: book.id,
+          OR: [
+            { scope: 'section', targetId: id },
+            ...(chapterNumber !== null
+              ? [{ scope: 'chapter', targetId: String(chapterNumber) }]
+              : []),
+          ],
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+      }),
+    ]);
 
     // Glossary terms for the right rail: the digest's list, else bold phrases that are glossary terms.
-    const digest = content.digests.get(id) ?? null;
     const wanted = (digest?.terms ?? boldTerms).map(slugify);
     const glossary = wanted.length
-      ? await db.glossaryTerm.findMany({ where: { slug: { in: wanted } } })
+      ? await db.glossaryTerm.findMany({ where: { bookId: book.id, slug: { in: wanted } } })
       : [];
     const terms = wanted
       .map((slug) => glossary.find((term) => term.slug === slug))
@@ -188,7 +239,7 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
     const partnerUser = users.find((user) => user.id !== userId) ?? null;
     const partnerConfidence = partnerUser
       ? await db.confidenceRating.findFirst({
-          where: { userId: partnerUser.id, lessonId: id },
+          where: { userId: partnerUser.id, bookId: book.id, lessonId: id },
           orderBy: { createdAt: 'desc' },
         })
       : null;
@@ -217,6 +268,16 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
           }
         : null;
 
+    const recentCutoff = Date.now() - RECENT_JOB_MS;
+    const activeJobRow =
+      jobs.find((j) => j.status === 'queued' || j.status === 'running') ??
+      jobs.find(
+        (j) =>
+          (j.status === 'done' || j.status === 'failed') &&
+          (j.finishedAt?.getTime() ?? j.updatedAt.getTime()) >= recentCutoff,
+      ) ??
+      null;
+
     const position = order.findIndex((lesson) => lesson.id === id);
     const own = progress.get(id);
     const body: LessonResponse = {
@@ -226,7 +287,7 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
       title,
       summary,
       readingMinutes: readingMinutes(wordCount),
-      hasCheckpoint: kind === 'section' && content.banks.has(id),
+      hasCheckpoint: kind === 'section' && Boolean(bank),
       chapter: chapter
         ? {
             number: chapter.number,
@@ -260,7 +321,7 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
       digest: digest ? toPublicDigest(digest) : null,
       terms,
       exercises,
-      teachBacks: kind === 'section' ? await teachBacksFor(db, content, userId, id) : [],
+      teachBacks: kind === 'section' ? await teachBacksFor(db, content, userId, id, book.id) : [],
       progress: {
         readState: readStateOf(own),
         maxScrollPct: own?.maxScrollPct ?? 0,
@@ -279,6 +340,15 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
         : null,
       previous: position > 0 ? order[position - 1]! : null,
       next: position >= 0 && position < order.length - 1 ? order[position + 1]! : null,
+      book: {
+        id: book.id,
+        slug: book.slug,
+        title: book.title,
+        accent: bookAccentOf(book.accent),
+        sourceKind: bookSourceKindOf(book.sourceKind),
+      },
+      canGenerate: kind === 'section' && llmConfigured,
+      activeJob: activeJobRow ? toGenerationJob(activeJobRow) : null,
     };
     res.json(body);
   });
@@ -286,42 +356,47 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
   /** Upserts progress: keeps the furthest scroll, and stamps readAt once the lesson counts as read. */
   async function recordProgress(
     userId: string,
+    bookId: string,
     lessonId: string,
     scrollPct: number,
     markRead: boolean,
   ) {
     const existing = await db.lessonProgress.findUnique({
-      where: { userId_lessonId: { userId, lessonId } },
+      where: { userId_bookId_lessonId: { userId, bookId, lessonId } },
     });
     const maxScrollPct = Math.max(existing?.maxScrollPct ?? 0, scrollPct);
     const readAt =
       existing?.readAt ?? (markRead || maxScrollPct >= READ_AT_SCROLL_PCT ? new Date() : null);
     return db.lessonProgress.upsert({
-      where: { userId_lessonId: { userId, lessonId } },
-      create: { userId, lessonId, maxScrollPct, readAt },
+      where: { userId_bookId_lessonId: { userId, bookId, lessonId } },
+      create: { userId, bookId, lessonId, maxScrollPct, readAt },
       update: { maxScrollPct, readAt },
     });
   }
 
   router.post('/lessons/:id/reading', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const id = parseLessonId(res, req.params.id);
     if (!id) return;
     const parsed = readingEventRequestSchema.safeParse(req.body);
     if (!parsed.success) return sendValidationError(res, parsed.error);
-    if (!(await lessonExists(id))) return sendError(res, 404, 'not_found', `No lesson ${id}.`);
+    if (!(await lessonExists(book.id, id)))
+      return sendError(res, 404, 'not_found', `No lesson ${id}.`);
     const userId = authLocals(res).userId!;
 
     await db.readingEvent.create({
       data: {
         userId,
+        bookId: book.id,
         lessonId: id,
         startedAt: new Date(parsed.data.startedAt),
         endedAt: new Date(parsed.data.endedAt),
         maxScrollPct: parsed.data.maxScrollPct,
       },
     });
-    const progress = await recordProgress(userId, id, parsed.data.maxScrollPct, false);
-    const latest = (await confidenceByLesson(db, userId)).get(id) ?? null;
+    const progress = await recordProgress(userId, book.id, id, parsed.data.maxScrollPct, false);
+    const latest = (await confidenceByLesson(db, userId, book.id)).get(id) ?? null;
     res.json({
       readState: readStateOf(progress),
       maxScrollPct: progress.maxScrollPct,
@@ -331,15 +406,20 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
 
   // Rating confidence also marks the lesson read.
   router.put('/sections/:id/confidence', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const id = parseLessonId(res, req.params.id);
     if (!id) return;
     const parsed = confidenceRequestSchema.safeParse(req.body);
     if (!parsed.success) return sendValidationError(res, parsed.error);
-    if (!(await lessonExists(id))) return sendError(res, 404, 'not_found', `No lesson ${id}.`);
+    if (!(await lessonExists(book.id, id)))
+      return sendError(res, 404, 'not_found', `No lesson ${id}.`);
     const userId = authLocals(res).userId!;
 
-    await db.confidenceRating.create({ data: { userId, lessonId: id, level: parsed.data.level } });
-    const progress = await recordProgress(userId, id, 0, true);
+    await db.confidenceRating.create({
+      data: { userId, bookId: book.id, lessonId: id, level: parsed.data.level },
+    });
+    const progress = await recordProgress(userId, book.id, id, 0, true);
     res.json({
       readState: readStateOf(progress),
       maxScrollPct: progress.maxScrollPct,
@@ -348,16 +428,19 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
   });
 
   router.put('/lessons/:id/note', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const id = parseLessonId(res, req.params.id);
     if (!id) return;
     const parsed = noteRequestSchema.safeParse(req.body);
     if (!parsed.success) return sendValidationError(res, parsed.error);
-    if (!(await lessonExists(id))) return sendError(res, 404, 'not_found', `No lesson ${id}.`);
+    if (!(await lessonExists(book.id, id)))
+      return sendError(res, 404, 'not_found', `No lesson ${id}.`);
     const userId = authLocals(res).userId!;
 
     const note = await db.note.upsert({
-      where: { userId_lessonId: { userId, lessonId: id } },
-      create: { userId, lessonId: id, body: parsed.data.body },
+      where: { userId_bookId_lessonId: { userId, bookId: book.id, lessonId: id } },
+      create: { userId, bookId: book.id, lessonId: id, body: parsed.data.body },
       update: { body: parsed.data.body },
     });
     res.json({ body: note.body, updatedAt: note.updatedAt.toISOString() });
@@ -365,9 +448,11 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
 
   // The lesson's "Check yourself" question, graded against its key. Counts toward acceptance rate.
   router.post('/lessons/:id/check', async (req, res) => {
+    const book = await resolveBook(db, requestBookId(req));
+    if (!book) return sendError(res, 404, 'not_found', 'No such book.');
     const id = parseLessonId(res, req.params.id);
     if (!id) return;
-    const digest = content.digests.get(id);
+    const digest = await resolver.getDigest(book.id, id);
     if (!digest) return sendError(res, 404, 'not_found', `Lesson ${id} has no check question.`);
     const parsed = checkAnswerRequestSchema.safeParse(req.body);
     if (!parsed.success) return sendValidationError(res, parsed.error);
@@ -375,12 +460,13 @@ export function lessonRouter({ db, content }: LessonRouterDeps): Router {
     const question = digest.checkQuestion;
 
     const previous = await db.answer.findMany({
-      where: { userId, questionId: question.id, context: 'check' },
+      where: { userId, bookId: book.id, questionId: question.id, context: 'check' },
     });
     const result = grade(question, parsed.data);
     await db.answer.create({
       data: {
         userId,
+        bookId: book.id,
         lessonId: id,
         questionId: question.id,
         context: 'check',

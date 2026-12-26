@@ -1,6 +1,7 @@
-import type { GlossaryEntry } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, type GlossaryEntry } from '@forward-pass/shared';
 import { slugify } from '../book/parse';
 import type { LoadedContent } from '../content/load';
+import { ContentResolver } from '../content/resolver';
 import type { Db } from '../db';
 import { readingOrder } from '../lessons/progress';
 import type { SearchDoc } from './index';
@@ -11,23 +12,27 @@ const clip = (text: string, length = 110) =>
 /** Plain text for subtitles: drops Markdown emphasis, links and code marks. */
 const plain = (markdown: string) =>
   markdown
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]+\)/g, '$1')
     .replace(/[*_`#>]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
 /** Lessons whose digests list each glossary slug, in reading order. */
-async function usage(db: Db, content: LoadedContent) {
-  const order = await readingOrder(db);
+async function usage(db: Db, content: LoadedContent, bookId: string) {
+  const resolver = new ContentResolver(db, content);
+  const [order, digests] = await Promise.all([
+    readingOrder(db, bookId),
+    resolver.getAllDigests(bookId),
+  ]);
   const bySlug = new Map<string, { id: string; title: string }[]>();
   for (const lesson of order) {
-    const digest = content.digests.get(lesson.id);
+    const digest = digests.get(lesson.id);
     for (const term of digest?.terms ?? []) {
       const slug = slugify(term);
       bySlug.set(slug, [...(bySlug.get(slug) ?? []), lesson]);
     }
   }
-  return { order, bySlug };
+  return { order, bySlug, digests };
 }
 
 /** Every glossary term with the section that introduces it and the lessons whose notes use it. */
@@ -35,20 +40,24 @@ export async function glossaryEntries(
   db: Db,
   content: LoadedContent,
   where?: { q: string },
+  bookId: string = DEFAULT_BOOK_ID,
 ): Promise<GlossaryEntry[]> {
   const [terms, { order, bySlug }] = await Promise.all([
     db.glossaryTerm.findMany({
-      where: where?.q
-        ? {
-            OR: [
-              { term: { contains: where.q, mode: 'insensitive' } },
-              { definition: { contains: where.q, mode: 'insensitive' } },
-            ],
-          }
-        : undefined,
+      where: {
+        bookId,
+        ...(where?.q
+          ? {
+              OR: [
+                { term: { contains: where.q, mode: 'insensitive' } },
+                { definition: { contains: where.q, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { term: 'asc' },
     }),
-    usage(db, content),
+    usage(db, content, bookId),
   ]);
   return terms.map((term) => {
     const section = term.sectionNumber
@@ -66,16 +75,23 @@ export async function glossaryEntries(
 }
 
 /** The search documents: lessons (with their notes' one-liners), glossary terms and exercises. */
-export async function searchDocs(db: Db, content: LoadedContent): Promise<SearchDoc[]> {
-  const [order, sections, terms] = await Promise.all([
-    readingOrder(db),
-    db.section.findMany({ select: { number: true, summary: true } }),
-    db.glossaryTerm.findMany(),
+export async function searchDocs(
+  db: Db,
+  content: LoadedContent,
+  bookId: string = DEFAULT_BOOK_ID,
+): Promise<SearchDoc[]> {
+  const resolver = new ContentResolver(db, content);
+  const [order, sections, terms, digests, allExercises] = await Promise.all([
+    readingOrder(db, bookId),
+    db.section.findMany({ where: { bookId }, select: { number: true, summary: true } }),
+    db.glossaryTerm.findMany({ where: { bookId } }),
+    resolver.getAllDigests(bookId),
+    resolver.getAllExercises(bookId),
   ]);
   const summaries = new Map(sections.map((section) => [section.number, section.summary]));
 
   const lessons: SearchDoc[] = order.map((lesson) => {
-    const digest = content.digests.get(lesson.id);
+    const digest = digests.get(lesson.id);
     const label =
       lesson.id === 'preface'
         ? lesson.title
@@ -102,7 +118,7 @@ export async function searchDocs(db: Db, content: LoadedContent): Promise<Search
     body: term.definition,
   }));
 
-  const exercises: SearchDoc[] = [...content.exercises.values()].map(({ exercise }) => {
+  const exercises: SearchDoc[] = allExercises.map(({ exercise }) => {
     const lesson = order.find((entry) => entry.id === exercise.sectionNumber);
     return {
       type: 'exercise',
