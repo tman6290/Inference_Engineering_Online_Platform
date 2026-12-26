@@ -12,3 +12,4 @@ export * from './pod';
 export * from './project';
 export * from './submission';
 export * from './portfolio';
+export * from './library';

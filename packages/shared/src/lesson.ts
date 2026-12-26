@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { figureSchema, readStateSchema, subsectionNumberSchema } from './book';
-import { CONFIDENCE_LEVELS } from './constants';
+import { CONFIDENCE_LEVELS, bookAccentSchema, bookSourceKindSchema } from './constants';
 import { answerInputSchema, digestSchema, lessonIdSchema, type Digest } from './content';
 import { publicQuestionSchema, toPublic } from './grade';
 import { exerciseSummarySchema } from './checkpoint';
+import { generationJobSchema } from './library';
 import { teachBackSchema } from './pod';
 
 // What the Lesson page receives and sends. The authored digest is public except its check
@@ -98,6 +99,17 @@ export const lessonResponseSchema = z.object({
     .nullable(),
   previous: lessonLinkSchema.nullable(),
   next: lessonLinkSchema.nullable(),
+  book: z
+    .object({
+      id: z.string(),
+      slug: z.string(),
+      title: z.string(),
+      accent: bookAccentSchema,
+      sourceKind: bookSourceKindSchema,
+    })
+    .optional(),
+  canGenerate: z.boolean().optional(),
+  activeJob: generationJobSchema.nullable().optional(),
 });
 export type LessonResponse = z.infer<typeof lessonResponseSchema>;
 

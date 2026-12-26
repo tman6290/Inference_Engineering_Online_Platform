@@ -48,6 +48,7 @@ export const progressPageSchema = z.object({
   stats: z.object({
     readingHours: z.number(),
     decoded: z.number().int(),
+    sectionCount: z.number().int().optional(),
     /** Over the last four weeks. */
     sectionsPerWeek: z.number(),
     /** When the last section gets read at the current pace; null with no pace yet. */
@@ -107,6 +108,7 @@ export const homeResponseSchema = z.object({
     .nullable(),
   tiles: z.object({
     decoded: z.number().int(),
+    sectionCount: z.number().int().optional(),
     acceptanceRate: z.number().nullable(),
     projectsShipped: z.number().int(),
     projectsTotal: z.number().int(),

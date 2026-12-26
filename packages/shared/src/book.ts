@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { bookAccentSchema, bookSourceKindSchema } from './constants';
 
 /** "5.2" */
 export const sectionNumberSchema = z
@@ -58,7 +59,22 @@ const sectionSummarySchema = z.object({
 export const chapterStatusSchema = z.enum(['done', 'reading', 'upNext', 'queued']);
 export type ChapterStatus = z.infer<typeof chapterStatusSchema>;
 
+export const bookMetaSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  title: z.string(),
+  author: z.string(),
+  subtitle: z.string(),
+  accent: bookAccentSchema,
+  sourceKind: bookSourceKindSchema,
+  isDefault: z.boolean(),
+  sectionCount: z.number().int(),
+  gamifiedSectionCount: z.number().int(),
+});
+export type BookMeta = z.infer<typeof bookMetaSchema>;
+
 export const bookResponseSchema = z.object({
+  book: bookMetaSchema.optional(),
   frontMatter: z.array(
     z.object({
       slug: z.string(),
@@ -82,12 +98,16 @@ export const bookResponseSchema = z.object({
           confidence: z.enum(['shaky', 'okay', 'solid']).nullable(),
           /** Last checkpoint acceptance, once checkpoints exist (build prompt 07). */
           checkpointScore: z.number().nullable(),
+          hasDigest: z.boolean().optional(),
+          hasCheckpoint: z.boolean().optional(),
         }),
       ),
     }),
   ),
   /** Sections read, out of SECTION_COUNT. */
   decoded: z.number().int(),
+  sectionCount: z.number().int().optional(),
+  llmConfigured: z.boolean().optional(),
 });
 export type BookResponse = z.infer<typeof bookResponseSchema>;
 
