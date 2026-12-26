@@ -2,8 +2,6 @@ import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { axeViolations, createFakeApi, renderRoute } from '../test/render';
 
-const HOME_HEADING = /^Good (morning|afternoon|evening), Tofa\.$/;
-
 beforeEach(() => {
   vi.stubGlobal('fetch', createFakeApi().fetch);
 });
@@ -20,15 +18,35 @@ function mainNav() {
 }
 
 describe('app shell', () => {
-  it('renders the full sidebar with every section on Home', async () => {
+  it('renders the full-bleed library hub mode at /', async () => {
     renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: HOME_HEADING });
+    await screen.findByRole('heading', { level: 1, name: 'Welcome hub' });
+
+    expect(document.querySelector('[data-hub="true"]')).not.toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull();
+    const hubNav = within(screen.getByRole('navigation', { name: 'Library navigation' }));
+    expect(hubNav.getByRole('link', { name: 'Library' }).getAttribute('aria-current')).toBe('page');
+    expect(hubNav.getByRole('link', { name: 'Add Book' }).getAttribute('href')).toBe(
+      '/library/new',
+    );
+  });
+
+  it('renders the full sidebar with every section on /book and labels Library first', async () => {
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
 
     const nav = within(mainNav());
-    for (const label of ['Home', 'The Book', 'Checkpoints', 'Projects', 'Progress', 'Glossary']) {
+    for (const label of [
+      'Library',
+      'The Book',
+      'Checkpoints',
+      'Projects',
+      'Progress',
+      'Glossary',
+    ]) {
       expect(nav.getByRole('link', { name: label })).toBeTruthy();
     }
-    expect(nav.getByRole('link', { name: 'Home' }).getAttribute('aria-current')).toBe('page');
+    expect(nav.getByRole('link', { name: 'The Book' }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('heading', { name: 'Study pod' })).toBeTruthy();
     expect(screen.getByText('uptime streak')).toBeTruthy();
   });
@@ -52,9 +70,9 @@ describe('app shell', () => {
     expect(link.getAttribute('aria-current')).toBe('page');
   });
 
-  it('opens and closes the small-screen menu', async () => {
-    renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: HOME_HEADING });
+  it('opens and closes the small-screen menu on sidebar routes', async () => {
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
     const button = screen.getByRole('button', { name: 'Menu' });
     expect(button.getAttribute('aria-expanded')).toBe('false');
 
@@ -67,8 +85,8 @@ describe('app shell', () => {
   });
 
   it('closes the small-screen menu after following a link', async () => {
-    renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: HOME_HEADING });
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
     const button = screen.getByRole('button', { name: 'Menu' });
     fireEvent.click(button);
     const menu = within(screen.getByRole('navigation', { name: 'Main menu' }));
@@ -80,8 +98,8 @@ describe('app shell', () => {
   });
 
   it('switches to the dark reading theme and remembers it', async () => {
-    renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: HOME_HEADING });
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
     const [toggle] = screen.getAllByRole('button', { name: 'Dark reading mode' });
     fireEvent.click(toggle!);
     expect(document.documentElement.dataset.theme).toBe('dark');
@@ -90,6 +108,7 @@ describe('app shell', () => {
 
   it.each([
     '/',
+    '/library/new',
     '/book',
     '/book/5.2',
     '/checkpoints',
@@ -106,15 +125,15 @@ describe('app shell', () => {
   });
 
   it('has no axe violations with the small-screen menu open', async () => {
-    renderRoute('/');
+    renderRoute('/book');
     await screen.findByRole('heading', { level: 1 });
     fireEvent.click(screen.getByRole('button', { name: 'Menu' }));
     expect(await axeViolations()).toEqual([]);
   });
 
   it('has no axe violations in the dark theme', async () => {
-    renderRoute('/');
-    await screen.findByRole('heading', { level: 1 });
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
     fireEvent.click(screen.getAllByRole('button', { name: 'Dark reading mode' })[0]!);
     expect(await axeViolations()).toEqual([]);
   });

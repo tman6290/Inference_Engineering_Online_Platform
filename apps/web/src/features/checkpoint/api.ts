@@ -12,27 +12,34 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { BOOK_KEY, lessonKey } from '../lesson/api';
+import { useActiveBook } from '../library/bookContext';
 
 export const CHECKPOINTS_KEY = ['checkpoints'] as const;
-const sectionKey = (section: string) => ['checkpoints', section] as const;
+const sectionKey = (bookId: string, section: string) => ['checkpoints', bookId, section] as const;
 const attemptKey = (id: string) => ['attempt', id] as const;
-const exerciseKey = (id: string) => ['exercise', id] as const;
+const exerciseKey = (bookId: string, id: string) => ['exercise', bookId, id] as const;
 const ME_KEY = ['me'] as const;
 
 const enc = encodeURIComponent;
 
 export function useCheckpoints() {
+  const { activeBookId } = useActiveBook();
   return useQuery({
-    queryKey: CHECKPOINTS_KEY,
-    queryFn: () => api('/api/checkpoints', { schema: checkpointsResponseSchema }),
+    queryKey: [...CHECKPOINTS_KEY, activeBookId] as const,
+    queryFn: () =>
+      api('/api/checkpoints', { bookId: activeBookId, schema: checkpointsResponseSchema }),
   });
 }
 
 export function useCheckpointSection(section: string) {
+  const { activeBookId } = useActiveBook();
   return useQuery({
-    queryKey: sectionKey(section),
+    queryKey: sectionKey(activeBookId, section),
     queryFn: () =>
-      api(`/api/checkpoints/${enc(section)}`, { schema: checkpointSectionResponseSchema }),
+      api(`/api/checkpoints/${enc(section)}`, {
+        bookId: activeBookId,
+        schema: checkpointSectionResponseSchema,
+      }),
   });
 }
 
@@ -46,6 +53,7 @@ export function useAttempt(id: string | null) {
 
 /** Writes a fresh attempt into the cache; a finished one also refreshes every score that reads it. */
 function useAttemptUpdate() {
+  const { activeBookId } = useActiveBook();
   const queryClient = useQueryClient();
   return (state: AttemptResponse) => {
     queryClient.setQueryData(attemptKey(state.attempt.id), state);
@@ -54,17 +62,21 @@ function useAttemptUpdate() {
         void queryClient.invalidateQueries({ queryKey: key });
       }
     } else {
-      void queryClient.invalidateQueries({ queryKey: sectionKey(state.section.number) });
+      void queryClient.invalidateQueries({
+        queryKey: sectionKey(activeBookId, state.section.number),
+      });
     }
   };
 }
 
 export function useStartAttempt(section: string) {
+  const { activeBookId } = useActiveBook();
   const update = useAttemptUpdate();
   return useMutation({
     mutationFn: () =>
       api(`/api/checkpoints/${enc(section)}/attempts`, {
         method: 'POST',
+        bookId: activeBookId,
         schema: attemptResponseSchema,
       }),
     onSuccess: update,
@@ -109,28 +121,36 @@ export function useFinishAttempt(id: string) {
 // Exercises
 
 export function useExercise(id: string) {
+  const { activeBookId } = useActiveBook();
   return useQuery({
-    queryKey: exerciseKey(id),
-    queryFn: () => api(`/api/exercises/${enc(id)}`, { schema: exerciseResponseSchema }),
+    queryKey: exerciseKey(activeBookId, id),
+    queryFn: () =>
+      api(`/api/exercises/${enc(id)}`, {
+        bookId: activeBookId,
+        schema: exerciseResponseSchema,
+      }),
   });
 }
 
 function useExerciseUpdate(id: string) {
+  const { activeBookId } = useActiveBook();
   const queryClient = useQueryClient();
   return (state: ExerciseResponse) => {
-    queryClient.setQueryData(exerciseKey(id), state);
-    void queryClient.invalidateQueries({ queryKey: lessonKey(state.section.id) });
+    queryClient.setQueryData(exerciseKey(activeBookId, id), state);
+    void queryClient.invalidateQueries({ queryKey: lessonKey(state.section.id, activeBookId) });
     void queryClient.invalidateQueries({ queryKey: ME_KEY });
   };
 }
 
 export function useExerciseAnswer(id: string) {
+  const { activeBookId } = useActiveBook();
   const update = useExerciseUpdate(id);
   return useMutation({
     mutationFn: (answer: AnswerInput) =>
       api(`/api/exercises/${enc(id)}/answers`, {
         method: 'POST',
         body: { answer },
+        bookId: activeBookId,
         schema: exerciseAnswerResponseSchema,
       }),
     onSuccess: (response) => update(response.state),
@@ -138,10 +158,15 @@ export function useExerciseAnswer(id: string) {
 }
 
 export function useRevealSolution(id: string) {
+  const { activeBookId } = useActiveBook();
   const update = useExerciseUpdate(id);
   return useMutation({
     mutationFn: () =>
-      api(`/api/exercises/${enc(id)}/reveal`, { method: 'POST', schema: exerciseResponseSchema }),
+      api(`/api/exercises/${enc(id)}/reveal`, {
+        method: 'POST',
+        bookId: activeBookId,
+        schema: exerciseResponseSchema,
+      }),
     onSuccess: update,
   });
 }

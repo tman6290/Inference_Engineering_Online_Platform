@@ -1,17 +1,20 @@
-import type { LessonResponse, MeResponse } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, type LessonResponse, type MeResponse } from '@forward-pass/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { configure, render } from '@testing-library/react';
 import axe from 'axe-core';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { vi } from 'vitest';
+import { setActiveBookId } from '../api/client';
 import { AuthProvider } from '../auth/auth';
+import { ActiveBookProvider } from '../features/library/bookContext';
 import { buildRoutes } from '../routes';
 import { ThemeProvider } from '../theme/theme';
 import { createFakeCheckpoint } from './fake-checkpoint';
+import { createFakeLibrary } from './fake-library';
 import { createFakePod } from './fake-pod';
 import { createFakeProjects } from './fake-projects';
-import { fakeSearch, glossary, home, progress } from './fake-progress';
-import { book, lesson21, lesson52 } from './lesson-fixtures';
+import { fakeSearch, glossary, progress } from './fake-progress';
+import { lesson21, lesson52 } from './lesson-fixtures';
 
 export const TOFA: MeResponse = {
   user: {
@@ -62,6 +65,7 @@ export function createFakeApi({
     >,
   };
   const checkpoint = createFakeCheckpoint();
+  const library = createFakeLibrary();
   const pod = createFakePod({ owesTeachBack });
   const projects = createFakeProjects();
   const me = (): MeResponse => ({
@@ -70,7 +74,27 @@ export function createFakeApi({
   });
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = typeof input === 'string' ? input : input.toString();
-    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const method = init?.method ?? 'GET';
+    const rawHeaders = init?.headers;
+    const headers: Record<string, string> = {};
+    if (rawHeaders instanceof Headers) {
+      rawHeaders.forEach((value, key) => {
+        headers[key.toLowerCase()] = value;
+      });
+    } else if (Array.isArray(rawHeaders)) {
+      for (const [key, value] of rawHeaders) headers[key.toLowerCase()] = value;
+    } else if (rawHeaders) {
+      for (const [key, value] of Object.entries(rawHeaders)) {
+        headers[key.toLowerCase()] = String(value);
+      }
+    }
+    const contentType = headers['content-type'] ?? '';
+    const isJson = contentType.includes('application/json');
+    const body =
+      init?.body && (isJson || typeof init.body === 'string')
+        ? JSON.parse(String(init.body))
+        : undefined;
+    const requestedBookId = headers['x-book-id'] ?? DEFAULT_BOOK_ID;
 
     switch (path) {
       case '/api/health':
@@ -107,9 +131,9 @@ export function createFakeApi({
         state.signedIn = false;
         return new Response(null, { status: 204 });
       case '/api/book':
-        return json(200, book);
+        return json(200, library.bookResponseFor(requestedBookId));
       case '/api/home':
-        return json(200, { ...home, duels: pod.homeDuels() });
+        return json(200, { ...library.homeResponseFor(requestedBookId), duels: pod.homeDuels() });
       case '/api/progress':
         return json(200, progress);
       case '/api/glossary':
@@ -119,11 +143,13 @@ export function createFakeApi({
     if (path.startsWith('/api/search?')) {
       return json(200, fakeSearch(new URLSearchParams(path.split('?')[1]).get('q') ?? ''));
     }
-    const project = projects.handle(path, init?.method ?? 'GET', body);
+    const libHandled = library.handle(path, method, body, headers);
+    if (libHandled) return libHandled;
+    const project = projects.handle(path, method, body);
     if (project) return project;
-    const duelled = pod.handle(path, init?.method ?? 'GET', body);
+    const duelled = pod.handle(path, method, body);
     if (duelled) return duelled;
-    const handled = checkpoint.handle(path, init?.method ?? 'GET', body);
+    const handled = checkpoint.handle(path, method, body);
     if (handled) return handled;
 
     const lesson = /^\/api\/(?:lessons|sections)\/([^/]+)(?:\/(\w+))?$/.exec(path);
@@ -157,19 +183,22 @@ export function createFakeApi({
         return json(404, { error: 'not_found' });
     }
   });
-  return { fetch, state, checkpoint, pod, projects };
+  return { fetch, state, checkpoint, library, pod, projects };
 }
 
 export function renderRoute(path: string) {
   document.documentElement.lang = 'en';
   document.title = 'Forward Pass';
+  setActiveBookId(window.localStorage.getItem('fp:active-book') ?? DEFAULT_BOOK_ID);
   const router = createMemoryRouter(buildRoutes({ devRoutes: true }), { initialEntries: [path] });
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <RouterProvider router={router} />
+          <ActiveBookProvider>
+            <RouterProvider router={router} />
+          </ActiveBookProvider>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>,

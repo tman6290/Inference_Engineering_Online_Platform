@@ -1,9 +1,10 @@
-import { glossaryPageSchema, type GlossaryEntry } from '@forward-pass/shared';
+import { DEFAULT_BOOK_ID, glossaryPageSchema, type GlossaryEntry } from '@forward-pass/shared';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../api/client';
 import { BookMarkdown } from '../features/lesson/BookMarkdown';
+import { useActiveBook } from '../features/library/bookContext';
 import { PageHeader } from '../shell/PageHeader';
 import { Input } from '../ui';
 import styles from './GlossaryPage.module.css';
@@ -61,9 +62,11 @@ function Term({ entry, highlighted }: { entry: GlossaryEntry; highlighted: boole
 }
 
 export function GlossaryPage() {
+  const { activeBookId } = useActiveBook();
+  const isDefaultBook = activeBookId === DEFAULT_BOOK_ID;
   const query = useQuery({
-    queryKey: ['glossary'],
-    queryFn: () => api('/api/glossary', { schema: glossaryPageSchema }),
+    queryKey: ['glossary', activeBookId],
+    queryFn: () => api('/api/glossary', { bookId: activeBookId, schema: glossaryPageSchema }),
   });
   const [filter, setFilter] = useState('');
   const { hash } = useLocation();
@@ -98,7 +101,9 @@ export function GlossaryPage() {
         title="Glossary"
         description={
           query.data
-            ? `${query.data.terms.length} terms from the book's Appendix A, each linked to the section that introduces it.`
+            ? isDefaultBook
+              ? `${query.data.terms.length} terms from the book's Appendix A, each linked to the section that introduces it.`
+              : `${query.data.terms.length} glossary ${query.data.terms.length === 1 ? 'term' : 'terms'} extracted from this book.`
             : undefined
         }
       />
@@ -108,7 +113,13 @@ export function GlossaryPage() {
         <p role="alert">Could not load the glossary. Check that the book has been ingested.</p>
       ) : query.data.terms.length === 0 ? (
         <p>
-          The glossary hasn&apos;t been ingested yet. Run <code>pnpm content:ingest</code>.
+          {isDefaultBook ? (
+            <>
+              The glossary hasn&apos;t been ingested yet. Run <code>pnpm content:ingest</code>.
+            </>
+          ) : (
+            'No glossary terms have been extracted for this book yet.'
+          )}
         </p>
       ) : (
         <div className={styles.layout}>

@@ -1,9 +1,15 @@
-import { SECTION_COUNT, type ProgressPage as ProgressData } from '@forward-pass/shared';
+import {
+  SECTION_COUNT,
+  type HomeResponse,
+  type ProgressPage as ProgressData,
+} from '@forward-pass/shared';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiRequestError } from '../api/client';
-import { useProgress, useStartRecall } from '../features/progress/api';
-import { WEEKDAYS, percent, plural, shortDate } from '../features/progress/format';
+import { ChallengeSheet } from '../features/pod/ChallengeSheet';
+import { DuelSummary } from '../features/pod/DuelSummary';
+import { useHome, useProgress, useStartRecall } from '../features/progress/api';
+import { WEEKDAYS, ago, percent, plural, shortDate } from '../features/progress/format';
 import { Heatmap } from '../features/progress/Heatmap';
 import { PortfolioCard } from '../features/portfolio/PortfolioCard';
 import { PageHeader } from '../shell/PageHeader';
@@ -202,9 +208,131 @@ function Recall({ items }: { items: ProgressData['recall'] }) {
   );
 }
 
+function StandingsCard({
+  rows,
+  challenge,
+  sectionCount,
+}: {
+  rows: HomeResponse['standings'];
+  challenge: HomeResponse['challenge'];
+  sectionCount: number;
+}) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const partner = rows.find((row) => !row.isYou);
+
+  return (
+    <Card as="section" padding="lg" className={styles.card} aria-labelledby="standings-title">
+      <div className={styles.cardHead}>
+        <h2 id="standings-title" className={styles.cardTitle}>
+          Pod standings
+        </h2>
+        {challenge && partner ? (
+          <Button variant="secondary" onClick={() => setSheetOpen(true)}>
+            Challenge on {challenge.sectionNumber}
+          </Button>
+        ) : null}
+      </div>
+      <div className={styles.tableWrap} tabIndex={0} role="region" aria-label="Pod standings table">
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col">Learner</th>
+              <th scope="col">Decoded</th>
+              <th scope="col">Acceptance</th>
+              <th scope="col">Projects</th>
+              <th scope="col">Uptime</th>
+              <th scope="col">Duels</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.id}>
+                <th scope="row">
+                  <span className={styles.learner}>
+                    <span
+                      className={[styles.avatar, styles[row.colour]].join(' ')}
+                      aria-hidden="true"
+                    >
+                      {row.initial}
+                    </span>
+                    <span className={styles.who}>
+                      <span>
+                        {row.displayName}
+                        {row.isYou ? <span className={styles.you}> you</span> : null}
+                      </span>
+                      <span className={styles.lastActive}>
+                        {row.lastActivity
+                          ? `${row.lastActivity.lessonId} ${row.lastActivity.title}, ${ago(row.lastActivity.at)}`
+                          : 'Not started'}
+                      </span>
+                    </span>
+                  </span>
+                </th>
+                <td>
+                  {row.decoded} / {sectionCount}
+                </td>
+                <td>{percent(row.acceptanceRate)}</td>
+                <td>{row.projectsShipped}</td>
+                <td>{row.uptime}d</td>
+                <td>
+                  <span className="visually-hidden">
+                    {plural(row.duels.wins, 'win')}, {plural(row.duels.losses, 'loss', 'losses')},{' '}
+                    {plural(row.duels.draws, 'draw')}
+                  </span>
+                  <span aria-hidden="true">
+                    {row.duels.wins}–{row.duels.losses}
+                    {row.duels.draws ? `–${row.duels.draws}` : ''}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {rows.length < 2 ? (
+        <p className={styles.muted}>Standings fill in once your partner takes the second seat.</p>
+      ) : null}
+      <Card variant="tinted" className={styles.duelNote}>
+        <p>
+          <strong>Duels:</strong> you each take a fresh 10-question checkpoint on one section,
+          alone, within 48 hours. Higher first-try acceptance wins and fewer hints breaks a tie. The
+          loser records a 3-minute teach-back on the questions they missed.
+        </p>
+      </Card>
+      {sheetOpen && challenge && partner ? (
+        <ChallengeSheet
+          section={challenge}
+          partnerName={partner.displayName}
+          onClose={() => setSheetOpen(false)}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+function DuelsCard({ duels }: { duels: HomeResponse['duels'] }) {
+  const all = [...duels.owed, ...duels.incoming, ...duels.active];
+  if (!all.length) return null;
+  return (
+    <Card as="section" padding="lg" className={styles.card} aria-labelledby="duels-title">
+      <h2 id="duels-title" className={styles.cardTitle}>
+        Duels
+      </h2>
+      <div className={styles.duelsList}>
+        {all.map((duel) => (
+          <DuelSummary key={duel.id} duel={duel} />
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export function ProgressPage() {
   const query = useProgress();
+  const home = useHome();
   const data = query.data;
+  const homeData = home.data;
+  const sectionCount = data?.stats.sectionCount ?? SECTION_COUNT;
 
   return (
     <>
@@ -212,7 +340,7 @@ export function ProgressPage() {
         eyebrow="Progress"
         title="Progress"
         description={
-          data ? `${data.stats.decoded} of ${SECTION_COUNT} sections decoded.` : undefined
+          data ? `${data.stats.decoded} of ${sectionCount} sections decoded.` : undefined
         }
       />
       {query.isPending ? (
@@ -268,6 +396,17 @@ export function ProgressPage() {
               <PortfolioCard className={styles.card} />
             </div>
           </div>
+
+          {homeData ? (
+            <div className={styles.split}>
+              <StandingsCard
+                rows={homeData.standings}
+                challenge={homeData.challenge}
+                sectionCount={sectionCount}
+              />
+              <DuelsCard duels={homeData.duels} />
+            </div>
+          ) : null}
         </div>
       )}
     </>

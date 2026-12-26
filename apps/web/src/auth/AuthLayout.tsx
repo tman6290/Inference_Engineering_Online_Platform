@@ -23,11 +23,11 @@ export function AuthLayout({ title, lede, children }: AuthLayoutProps) {
           </span>
           <div className={styles.brandText}>
             <p className={styles.name}>Forward Pass</p>
-            <p className={styles.sub}>Inference Engineering</p>
+            <p className={styles.sub}>Study Library</p>
           </div>
           <p className={styles.pitch}>
-            A two-seat study pod for the book: read a section, pass its checkpoint, ship the
-            chapter&apos;s project.
+            Read any textbook section by section, pass checkpoints, and track progress with your
+            study pod.
           </p>
         </section>
         <section className={styles.form} aria-labelledby="auth-title">

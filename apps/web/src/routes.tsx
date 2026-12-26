@@ -9,6 +9,7 @@ import { CheckpointsPage } from './pages/CheckpointsPage';
 import { ExercisePage } from './pages/ExercisePage';
 import { GlossaryPage } from './pages/GlossaryPage';
 import { HomePage } from './pages/HomePage';
+import { AddBookPage } from './pages/AddBookPage';
 import { LessonPage } from './pages/LessonPage';
 import { ProgressPage } from './pages/ProgressPage';
 import { RecallPage } from './pages/RecallPage';
@@ -68,6 +69,7 @@ export function buildRoutes({ devRoutes = false }: RouteOptions = {}): RouteObje
       ),
       children: [
         { index: true, element: <HomePage /> },
+        { path: 'library/new', element: <AddBookPage /> },
         { path: 'book', element: <BookPage /> },
         { path: 'book/:sectionId', element: <LessonPage /> },
         { path: 'book/:sectionId/exercises/:exerciseId', element: <ExercisePage /> },

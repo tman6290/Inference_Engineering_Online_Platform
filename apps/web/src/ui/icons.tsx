@@ -185,3 +185,52 @@ export const CircleCheckIcon = createIcon(
     <path d="m8 12.5 2.8 2.8L16.5 9.5" stroke="var(--icon-on-fill, #FBFAF5)" />
   </>,
 );
+
+export const PlusIcon = createIcon('Plus', <path d="M12 5v14M5 12h14" />);
+
+export const UploadIcon = createIcon(
+  'Upload',
+  <>
+    <path d="M12 15V4" />
+    <path d="m7.5 8.5 4.5-4.5 4.5 4.5" />
+    <path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16" />
+  </>,
+);
+
+export const SparklesIcon = createIcon(
+  'Sparkles',
+  <>
+    <path d="M12 3.5 13.8 8.7 19 10.5l-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8z" />
+    <path d="M19 4v3M17.5 5.5h3M5.5 16.5v2.5M4.25 17.75h2.5" />
+  </>,
+);
+
+export const TrashIcon = createIcon(
+  'Trash',
+  <>
+    <path d="M4 7h16" />
+    <path d="M9.5 4h5a1 1 0 0 1 1 1v2h-7V5a1 1 0 0 1 1-1z" />
+    <path d="M6.5 7l.9 12a1.5 1.5 0 0 0 1.5 1.4h6.2a1.5 1.5 0 0 0 1.5-1.4l.9-12" />
+    <path d="M10 11v5.5M14 11v5.5" />
+  </>,
+);
+
+export const LayersIcon = createIcon(
+  'Layers',
+  <>
+    <path d="m12 3.5 8.5 4.5-8.5 4.5L3.5 8z" />
+    <path d="m3.5 12.2 8.5 4.5 8.5-4.5" />
+    <path d="m3.5 16.4 8.5 4.5 8.5-4.5" />
+  </>,
+);
+
+export const FileTextIcon = createIcon(
+  'FileText',
+  <>
+    <path d="M14 3.5H7a1.5 1.5 0 0 0-1.5 1.5v14A1.5 1.5 0 0 0 7 20.5h10a1.5 1.5 0 0 0 1.5-1.5V8z" />
+    <path d="M14 3.5V8h4.5" />
+    <path d="M9 12.5h6M9 16h4" />
+  </>,
+);
+
+export const ChevronRightIcon = createIcon('ChevronRight', <path d="m9.5 6 6 6-6 6" />);

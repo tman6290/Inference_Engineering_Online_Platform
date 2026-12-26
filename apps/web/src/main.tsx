@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { createBrowserRouter, RouterProvider } from 'react-router';
 import { retryDelay, retryTransient } from './api/client';
 import { AuthProvider } from './auth/auth';
+import { ActiveBookProvider } from './features/library/bookContext';
 import { buildRoutes } from './routes';
 import { ThemeProvider } from './theme/theme';
 import './styles/global.css';
@@ -20,7 +21,9 @@ createRoot(document.getElementById('root')!).render(
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <RouterProvider router={router} />
+          <ActiveBookProvider>
+            <RouterProvider router={router} />
+          </ActiveBookProvider>
         </AuthProvider>
       </QueryClientProvider>
     </ThemeProvider>

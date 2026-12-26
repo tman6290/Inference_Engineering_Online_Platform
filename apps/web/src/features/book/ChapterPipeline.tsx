@@ -21,7 +21,13 @@ export function chapterLink(chapter: Chapter): string {
 }
 
 /** The book as a pipeline, as on the Home board: one card per chapter, the current one dark. */
-export function ChapterPipeline({ chapters }: { chapters: Chapter[] }) {
+export function ChapterPipeline({
+  chapters,
+  onOpenChapter,
+}: {
+  chapters: Chapter[];
+  onOpenChapter?: () => void;
+}) {
   return (
     <ol className={styles.pipeline}>
       {chapters.map((chapter) => {
@@ -31,6 +37,7 @@ export function ChapterPipeline({ chapters }: { chapters: Chapter[] }) {
           <li key={chapter.number}>
             <Link
               to={chapterLink(chapter)}
+              onClick={onOpenChapter}
               className={[styles.card, styles[chapter.status]].join(' ')}
               data-surface={chapter.status === 'reading' ? 'dark' : undefined}
             >

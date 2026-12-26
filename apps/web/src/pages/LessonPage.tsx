@@ -1,8 +1,9 @@
 import type { LessonResponse } from '@forward-pass/shared';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useParams } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { ApiRequestError } from '../api/client';
-import { useLesson, useReadingEvent } from '../features/lesson/api';
+import { BOOK_KEY, lessonKey, useLesson, useReadingEvent } from '../features/lesson/api';
 import { BookMarkdown } from '../features/lesson/BookMarkdown';
 import { DigestView } from '../features/lesson/DigestView';
 import { ExerciseList } from '../features/lesson/ExerciseList';
@@ -11,7 +12,9 @@ import { LessonOutline } from '../features/lesson/LessonOutline';
 import { LessonRail, type OnThisPageItem } from '../features/lesson/LessonRail';
 import { SubsectionReader } from '../features/lesson/SubsectionReader';
 import { useReadingTracker } from '../features/lesson/useReadingTracker';
-import { ButtonLink, Eyebrow } from '../ui';
+import { isJobActive, LIBRARY_KEY, useBookJobs, useGenerateContent } from '../features/library/api';
+import { useActiveBook } from '../features/library/bookContext';
+import { Button, ButtonLink, Card, Eyebrow, SparklesIcon } from '../ui';
 import styles from './LessonPage.module.css';
 
 /** "CH 5 · TECHNIQUES / 5.2", "CHAPTER 0", or "START HERE". */
@@ -51,6 +54,120 @@ function onThisPage(lesson: LessonResponse): OnThisPageItem[] {
   }
   if (lesson.exercises.length) items.push({ id: 'exercises', label: 'Exercises' });
   return items;
+}
+
+function GamifySectionCard({ lesson }: { lesson: LessonResponse }) {
+  const queryClient = useQueryClient();
+  const { activeBookId } = useActiveBook();
+  const bookId = lesson.book?.id ?? activeBookId;
+  const generate = useGenerateContent(bookId);
+  const [error, setError] = useState<string | null>(null);
+  const [jobStarted, setJobStarted] = useState(false);
+
+  const jobsQuery = useBookJobs(bookId, jobStarted || isJobActive(lesson.activeJob));
+  const trackedJob =
+    jobsQuery.data?.jobs.find((job) => job.scope === 'section' && job.targetId === lesson.id) ??
+    lesson.activeJob ??
+    null;
+
+  const activeJob = isJobActive(trackedJob) ? trackedJob : null;
+  const contextKeyRef = useRef(`${bookId}:${lesson.id}`);
+  const wasActiveRef = useRef(false);
+
+  useEffect(() => {
+    const nextContext = `${bookId}:${lesson.id}`;
+    if (contextKeyRef.current !== nextContext) {
+      contextKeyRef.current = nextContext;
+      wasActiveRef.current = false;
+      setJobStarted(false);
+      setError(null);
+      return;
+    }
+    const running = Boolean(activeJob);
+    const completedFast = jobStarted && trackedJob?.status === 'done';
+    if ((wasActiveRef.current && !running) || completedFast) {
+      setJobStarted(false);
+      void queryClient.invalidateQueries({ queryKey: lessonKey(lesson.id, bookId) });
+      void queryClient.invalidateQueries({ queryKey: BOOK_KEY });
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_KEY });
+      void queryClient.invalidateQueries({ queryKey: ['checkpoints'] });
+      void queryClient.invalidateQueries({ queryKey: ['home'] });
+    }
+    wasActiveRef.current = running;
+  }, [activeJob, bookId, jobStarted, lesson.id, queryClient, trackedJob?.status]);
+
+  const canGenerate = lesson.canGenerate ?? true;
+
+  return (
+    <Card
+      as="section"
+      variant="dark"
+      padding="lg"
+      className={styles.gamifyCard}
+      aria-labelledby="gamify-section-title"
+    >
+      <Eyebrow tone="accent">On-demand gamification</Eyebrow>
+      <h2 id="gamify-section-title" className={styles.gamifyTitle}>
+        Turn this section into an interactive lesson
+      </h2>
+      <p className={styles.gamifyBody}>
+        Generate study notes, worked example, exercises, and a 10-question checkpoint from this
+        section&apos;s text.
+      </p>
+
+      {activeJob ? (
+        <div className={styles.gamifyStatus} role="status">
+          <SparklesIcon size={18} />
+          <span>
+            {activeJob.status === 'queued'
+              ? 'Queued for compilation…'
+              : `Compiling ${activeJob.completedCount} of ${activeJob.totalCount}…`}
+            {activeJob.message ? ` ${activeJob.message}` : ''}
+          </span>
+        </div>
+      ) : trackedJob?.status === 'failed' ? (
+        <p role="alert" className={styles.gamifyError}>
+          {trackedJob.error ?? 'Generation failed. Try again.'}
+        </p>
+      ) : null}
+
+      {error ? (
+        <p role="alert" className={styles.gamifyError}>
+          {error}
+        </p>
+      ) : null}
+
+      {!canGenerate ? (
+        <p className={styles.gamifyHint}>
+          Configure an LLM key on the server to enable on-demand lesson generation.
+        </p>
+      ) : activeJob ? null : (
+        <div className={styles.gamifyActions}>
+          <Button
+            variant="onDark"
+            disabled={generate.isPending}
+            onClick={() => {
+              setError(null);
+              generate.mutate(
+                { scope: 'section', targetId: lesson.id },
+                {
+                  onSuccess: () => setJobStarted(true),
+                  onError: (caught) =>
+                    setError(
+                      caught instanceof ApiRequestError
+                        ? caught.message
+                        : 'Could not start section generation.',
+                    ),
+                },
+              );
+            }}
+          >
+            {generate.isPending ? 'Starting…' : 'Gamify this section'}
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
 }
 
 function Lesson({ lesson }: { lesson: LessonResponse }) {
@@ -108,11 +225,9 @@ function Lesson({ lesson }: { lesson: LessonResponse }) {
             ) : null}
           </>
         ) : (
-          // No authored digest yet: the ingested book text, with its figures inline.
+          // No authored digest yet: offer on-demand gamification above the book text.
           <section id="book-text" aria-label="The book" className={styles.bookText}>
-            <p className={styles.fallbackNote}>
-              No notes for this lesson yet. You&apos;re reading the book text.
-            </p>
+            <GamifySectionCard lesson={lesson} />
             <BookMarkdown markdown={lesson.intro} figures={introFigures} />
             {lesson.subsections.map((sub) => (
               <section

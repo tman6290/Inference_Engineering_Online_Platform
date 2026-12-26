@@ -3,21 +3,26 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { api } from '../../api/client';
+import { useActiveBook } from '../library/bookContext';
 import { CloseIcon, SearchIcon } from '../../ui';
 import styles from './SearchDialog.module.css';
 
 const DEBOUNCE_MS = 120;
 
 function useSearch(query: string) {
+  const { activeBookId } = useActiveBook();
   const [debounced, setDebounced] = useState(query);
   useEffect(() => {
     const timer = setTimeout(() => setDebounced(query.trim()), DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [query]);
   return useQuery({
-    queryKey: ['search', debounced],
+    queryKey: ['search', activeBookId, debounced],
     queryFn: () =>
-      api(`/api/search?q=${encodeURIComponent(debounced)}`, { schema: searchResponseSchema }),
+      api(`/api/search?q=${encodeURIComponent(debounced)}`, {
+        bookId: activeBookId,
+        schema: searchResponseSchema,
+      }),
     enabled: debounced.length > 0,
     placeholderData: keepPreviousData,
     staleTime: 60_000,

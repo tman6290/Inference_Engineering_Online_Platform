@@ -2,6 +2,8 @@ import type { PublicUser } from '@forward-pass/shared';
 import { useEffect, useId, useState } from 'react';
 import { Link, Outlet, useLocation } from 'react-router';
 import { useAuth } from '../auth/auth';
+import { useLibrary } from '../features/library/api';
+import { useActiveBook } from '../features/library/bookContext';
 import { SearchButton, SearchProvider } from '../features/search/search';
 import { BoltIcon, CloseIcon, LogoMark, MenuIcon, SignOutIcon } from '../ui';
 import { isNavItemActive, NAV_ITEMS, usesRail } from './nav';
@@ -11,6 +13,22 @@ import styles from './AppShell.module.css';
 export function AppShell() {
   const { pathname } = useLocation();
   const rail = usesRail(pathname);
+  const hub = pathname === '/';
+
+  if (hub) {
+    return (
+      <SearchProvider>
+        <div className={styles.hubShell} data-hub="true">
+          <a href="#main" className={styles.skipLink}>
+            Skip to content
+          </a>
+          <main id="main" tabIndex={-1} className={styles.hubMain}>
+            <Outlet />
+          </main>
+        </div>
+      </SearchProvider>
+    );
+  }
 
   return (
     <SearchProvider>
@@ -39,15 +57,20 @@ export function AppShell() {
 }
 
 function Logo({ compact = false }: { compact?: boolean }) {
+  const { activeBookId } = useActiveBook();
+  const library = useLibrary();
+  const activeBook = library.data?.books.find((book) => book.id === activeBookId);
+  const subLabel = activeBook?.title ?? 'Inference Engineering';
+
   return (
-    <Link to="/" className={styles.logo} aria-label={compact ? 'Forward Pass, home' : undefined}>
+    <Link to="/" className={styles.logo} aria-label={compact ? 'Forward Pass, library' : undefined}>
       <span className={styles.logoTile}>
         <LogoMark size={26} />
       </span>
       {compact ? null : (
         <span className={styles.logoText}>
           <span className={styles.logoName}>Forward Pass</span>
-          <span className={styles.logoSub}>Inference Engineering</span>
+          <span className={styles.logoSub}>{subLabel}</span>
         </span>
       )}
     </Link>

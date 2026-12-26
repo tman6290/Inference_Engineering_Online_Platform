@@ -1,3 +1,63 @@
+.continueBanner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px 32px;
+  max-width: 880px;
+  margin-bottom: 28px;
+  border-radius: var(--radius-24);
+}
+
+.continueBody {
+  display: grid;
+  gap: 8px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.continueWhere {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--text-mute);
+}
+
+.continueTitle {
+  font-size: clamp(22px, 2.8vw, 30px);
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: var(--tracking-display);
+  overflow-wrap: anywhere;
+}
+
+.continueText {
+  font-size: 16px;
+  color: var(--text-mute);
+}
+
+.continueBar {
+  margin-top: 6px;
+  max-width: 420px;
+}
+
+.continueActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.bannerGhost {
+  border-color: rgba(255, 255, 255, 0.24);
+  color: var(--paper);
+}
+
+.bannerGhost:not(:disabled):hover {
+  border-color: var(--lime);
+  color: var(--paper);
+}
+
 .part {
   display: grid;
   gap: 14px;
@@ -7,7 +67,15 @@
 
 .partHead {
   display: grid;
-  gap: 4px;
+  gap: 6px;
+}
+
+.partHeadRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .partTitle {
@@ -17,6 +85,43 @@
 
 .partSummary {
   color: var(--text-mute);
+}
+
+.gamifyWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.gamifyButton {
+  min-height: var(--touch);
+  padding: 0 16px;
+  font-size: 14px;
+  gap: 8px;
+}
+
+.jobStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.llmHint {
+  font-size: 13px;
+  color: var(--text-mute);
+}
+
+.gamifyError {
+  font-size: 13px;
+  color: var(--warn-text);
 }
 
 .rows {
@@ -63,6 +168,14 @@
 
 [data-theme='dark'] .reading .icon {
   color: var(--lime);
+}
+
+.rowMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
 .rowTitle {

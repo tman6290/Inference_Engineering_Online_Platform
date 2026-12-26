@@ -5,6 +5,20 @@
   min-height: 100dvh;
 }
 
+.hubShell {
+  min-height: 100dvh;
+  width: 100%;
+}
+
+.hubMain {
+  min-width: 0;
+  min-height: 100dvh;
+}
+
+.hubMain:focus {
+  outline: none;
+}
+
 .shell[data-rail='true'] {
   --shell-sidebar: var(--rail-width);
 }
@@ -95,6 +109,7 @@
 .logoText {
   display: grid;
   gap: 2px;
+  min-width: 0;
 }
 
 .logoName {
@@ -110,6 +125,9 @@
   letter-spacing: var(--tracking-eyebrow);
   text-transform: uppercase;
   color: var(--mute-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Navigation */

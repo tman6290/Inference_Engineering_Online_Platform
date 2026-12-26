@@ -13,10 +13,10 @@ function install(options: Parameters<typeof createFakeApi>[0] = {}) {
   return fake;
 }
 
-describe('duels on Home', () => {
+describe('duels on Progress', () => {
   it('challenges from the pod table through a confirm sheet', async () => {
     const fake = install();
-    renderRoute('/');
+    renderRoute('/progress');
     const button = await screen.findByRole('button', { name: 'Challenge on 5.2' });
     button.focus();
     fireEvent.click(button);
@@ -46,7 +46,7 @@ describe('duels on Home', () => {
 
   it('shows a running duel without the partner score', async () => {
     install();
-    renderRoute('/');
+    renderRoute('/progress');
     const card = within(
       (await screen.findByRole('heading', { name: 'Duels' })).closest('section')!,
     );
@@ -54,9 +54,9 @@ describe('duels on Home', () => {
     expect(card.queryByText(/to \d+\/10/)).toBeNull();
   });
 
-  it('keeps an owed teach-back on Home until it is recorded', async () => {
+  it('keeps an owed teach-back on Progress until it is recorded', async () => {
     const fake = install({ owesTeachBack: true });
-    const { router } = renderRoute('/');
+    const { router } = renderRoute('/progress');
     const link = await screen.findByRole('link', { name: 'Record your teach-back' });
     expect(screen.getByText('Friend won, 6/10 to 9/10. You owe a teach-back.')).toBeTruthy();
     fireEvent.click(link);
@@ -72,8 +72,8 @@ describe('duels on Home', () => {
     expect(await screen.findByText(/Recorded\. Friend can read it/)).toBeTruthy();
     expect(fake.pod.saved.entries?.map((entry) => entry.questionId)).toEqual(['5.2-q1', '5.2-q5']);
 
-    void router.navigate('/');
-    await screen.findByRole('heading', { name: '5.2 Speculative Decoding' });
+    void router.navigate('/progress');
+    await screen.findByRole('heading', { name: 'Pod standings' });
     await waitFor(() =>
       expect(screen.queryByRole('link', { name: 'Record your teach-back' })).toBeNull(),
     );

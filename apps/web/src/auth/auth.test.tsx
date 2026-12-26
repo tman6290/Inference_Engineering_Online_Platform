@@ -92,8 +92,8 @@ describe('auth flow', () => {
   it('signs out from the sidebar and returns to /login', async () => {
     const api = createFakeApi();
     vi.stubGlobal('fetch', api.fetch);
-    const { router } = renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: /Tofa\.$/ });
+    const { router } = renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
 
     const sidebar = screen.getByRole('complementary', { name: 'Sidebar' });
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Sign out' }));
@@ -105,8 +105,8 @@ describe('auth flow', () => {
 
   it('shows the real pod in the sidebar', async () => {
     vi.stubGlobal('fetch', createFakeApi().fetch);
-    renderRoute('/');
-    await screen.findByRole('heading', { level: 1, name: /Tofa\.$/ });
+    renderRoute('/book');
+    await screen.findByRole('heading', { level: 1, name: 'Table of contents' });
     expect(screen.getByText('Tofa & Friend')).toBeTruthy();
   });
 
